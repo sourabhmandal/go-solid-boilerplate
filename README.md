@@ -21,7 +21,7 @@ A production-ready **Go** backend service template following **SOLID** architect
 ## Project Layout
 
 ```text
-sambhav-support-chat/
+go-backend-template/
 ├── cmd/
 │   └── main.go                       # Entrypoint, flags (-env, -migrate, -service-accounts), DI, graceful shutdown
 ├── internal/
@@ -54,10 +54,10 @@ sambhav-support-chat/
 ## Using This Template for a New Application
 
 1. **Copy this folder** to your new project directory.
-2. **Rename the Go module** (`sambhav-support-chat` → your module path, e.g. `github.com/org/my-service`):
+2. **Rename the Go module** (`go-backend-template` → your module path, e.g. `github.com/org/my-service`):
    ```bash
    go mod edit -module github.com/org/my-service
-   grep -rl "sambhav-support-chat" . | xargs sed -i '' 's|sambhav-support-chat|github.com/org/my-service|g'
+   grep -rl "go-backend-template" . | xargs sed -i '' 's|go-backend-template|github.com/org/my-service|g'
    ```
 3. **Configure environment variables:**
    ```bash

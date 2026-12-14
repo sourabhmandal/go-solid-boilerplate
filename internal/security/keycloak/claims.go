@@ -3,8 +3,8 @@ package keycloak
 import (
 	"strings"
 
-	"sambhav-support-chat/internal/config"
-	"sambhav-support-chat/internal/security"
+	"go-backend-template/internal/config"
+	"go-backend-template/internal/security"
 
 	"github.com/golang-jwt/jwt/v5"
 )

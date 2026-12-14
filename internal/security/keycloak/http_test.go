@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"sambhav-support-chat/internal/config"
-	"sambhav-support-chat/internal/security"
+	"go-backend-template/internal/config"
+	"go-backend-template/internal/security"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-gonic/gin"

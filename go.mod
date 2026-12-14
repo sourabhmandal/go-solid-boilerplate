@@ -1,4 +1,4 @@
-module sambhav-support-chat
+module go-backend-template
 
 go 1.26.0
 

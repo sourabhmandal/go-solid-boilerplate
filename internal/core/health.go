@@ -3,7 +3,7 @@ package core
 import (
 	"net/http"
 
-	"sambhav-support-chat/pkg/database"
+	"go-backend-template/pkg/database"
 
 	"github.com/gin-gonic/gin"
 )

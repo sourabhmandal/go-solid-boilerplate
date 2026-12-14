@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"sambhav-support-chat/internal/config"
+	"go-backend-template/internal/config"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"

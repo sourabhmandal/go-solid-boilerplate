@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"sambhav-support-chat/internal/security"
+	"go-backend-template/internal/security"
 )
 
 // ComponentRuleMap maps component/action keys to their evaluator functions.

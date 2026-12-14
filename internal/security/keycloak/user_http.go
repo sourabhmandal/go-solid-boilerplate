@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"sambhav-support-chat/internal/core"
-	"sambhav-support-chat/internal/security"
+	"go-backend-template/internal/core"
+	"go-backend-template/internal/security"
 
 	"github.com/gin-gonic/gin"
 )

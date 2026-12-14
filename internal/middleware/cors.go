@@ -3,7 +3,7 @@ package middleware
 import (
 	"strings"
 
-	"sambhav-support-chat/internal/config"
+	"go-backend-template/internal/config"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"sambhav-support-chat/internal/config"
-	"sambhav-support-chat/internal/security"
+	"go-backend-template/internal/config"
+	"go-backend-template/internal/security"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"

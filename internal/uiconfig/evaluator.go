@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"sambhav-support-chat/internal/security"
+	"go-backend-template/internal/security"
 
 	"github.com/gin-gonic/gin"
 )

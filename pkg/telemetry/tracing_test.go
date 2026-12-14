@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"sambhav-support-chat/internal/config"
+	"go-backend-template/internal/config"
 
 	"go.opentelemetry.io/otel"
 )
