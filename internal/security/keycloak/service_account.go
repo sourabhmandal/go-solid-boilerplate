@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"go-backend-template/internal/config"
-	"go-backend-template/internal/security"
+	"sambhav-support-chat/internal/config"
+	"sambhav-support-chat/internal/security"
 
 	"github.com/Nerzal/gocloak/v13"
 )

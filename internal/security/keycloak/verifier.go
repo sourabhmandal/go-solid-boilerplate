@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"go-backend-template/internal/config"
-	"go-backend-template/internal/security"
+	"sambhav-support-chat/internal/config"
+	"sambhav-support-chat/internal/security"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 )

@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go-backend-template/internal/security"
+	"sambhav-support-chat/internal/security"
 
 	"github.com/gin-gonic/gin"
 )

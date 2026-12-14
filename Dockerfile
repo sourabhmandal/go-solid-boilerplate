@@ -14,7 +14,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s -X 'go-backend-template/internal/config.Version=${VERSION}'" -o app cmd/main.go
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s -X 'sambhav-support-chat/internal/config.Version=${VERSION}'" -o app cmd/main.go
 
 # Stage 2: Minimal runtime image
 FROM alpine:3.20

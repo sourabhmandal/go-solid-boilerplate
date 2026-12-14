@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"runtime/debug"
 
-	"go-backend-template/internal/core"
+	"sambhav-support-chat/internal/core"
 
 	"github.com/gin-gonic/gin"
 )

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"go-backend-template/internal/config"
+	"sambhav-support-chat/internal/config"
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/gin-gonic/gin"

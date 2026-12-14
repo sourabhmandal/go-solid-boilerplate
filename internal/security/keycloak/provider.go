@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"go-backend-template/internal/config"
-	"go-backend-template/internal/security"
+	"sambhav-support-chat/internal/config"
+	"sambhav-support-chat/internal/security"
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/coreos/go-oidc/v3/oidc"

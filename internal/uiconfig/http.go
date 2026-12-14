@@ -3,7 +3,7 @@ package uiconfig
 import (
 	"net/http"
 
-	"go-backend-template/internal/security"
+	"sambhav-support-chat/internal/security"
 
 	"github.com/gin-gonic/gin"
 )

@@ -46,7 +46,7 @@ type Config struct {
 	OtelExporterOTLPEndpoint string
 }
 
-// Version can be injected at build time via -ldflags="-X 'go-backend-template/internal/config.Version=x.y.z'".
+// Version can be injected at build time via -ldflags="-X 'sambhav-support-chat/internal/config.Version=x.y.z'".
 var Version = ""
 
 func getAppVersion() string {
@@ -170,7 +170,7 @@ func LoadConfig(envOverride ...string) *Config {
 	cookieSecureDefault := !(env == "dev" || env == "test" || env == "local")
 	cookieSecure := getEnvBool("COOKIE_SECURE", cookieSecureDefault)
 
-	otelServiceName := getEnv("OTEL_SERVICE_NAME", "go-backend-template")
+	otelServiceName := getEnv("OTEL_SERVICE_NAME", "sambhav-support-chat")
 	otelSDKDisabled := getEnvBool("OTEL_SDK_DISABLED", true)
 	otelExporterOTLPEndpoint := strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
 

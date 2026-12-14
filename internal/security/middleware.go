@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	"go-backend-template/internal/config"
-	"go-backend-template/internal/core"
+	"sambhav-support-chat/internal/config"
+	"sambhav-support-chat/internal/core"
 
 	"github.com/gin-gonic/gin"
 )

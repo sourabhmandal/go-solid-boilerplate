@@ -7,11 +7,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go-backend-template/internal/config"
-	"go-backend-template/internal/core"
-	"go-backend-template/internal/security"
-	"go-backend-template/internal/security/keycloak"
-	"go-backend-template/internal/uiconfig"
+	"sambhav-support-chat/internal/config"
+	"sambhav-support-chat/internal/core"
+	"sambhav-support-chat/internal/security"
+	"sambhav-support-chat/internal/security/keycloak"
+	"sambhav-support-chat/internal/uiconfig"
 
 	"github.com/gin-gonic/gin"
 )
