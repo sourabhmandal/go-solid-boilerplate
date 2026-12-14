@@ -1,0 +1,22 @@
+# Binaries & build artifacts
+bin/
+tmp/
+main
+*.exe
+*.out
+coverage.out
+build-errors.log
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Sensitive service account credentials
+*svc-acc*.json
+internal/config/service-accounts.json
+
+# OS & IDE files
+.DS_Store
+.vscode/
+.idea/

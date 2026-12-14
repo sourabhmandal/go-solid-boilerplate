@@ -1,0 +1,54 @@
+package uiconfig
+
+import (
+	"context"
+	"strings"
+
+	"go-backend-template/internal/security"
+
+	"github.com/gin-gonic/gin"
+)
+
+// Evaluator is a predicate function that determines if a UI component or action is permitted for a Principal.
+type Evaluator func(ctx context.Context, principal security.Principal) bool
+
+// RequireRole returns an Evaluator checking if the principal's role matches any of the allowed roles.
+// Note: DEVELOPER is automatically granted access.
+func RequireRole(allowedRoles ...string) Evaluator {
+	return func(_ context.Context, principal security.Principal) bool {
+		if !principal.IsAuthenticated() || strings.EqualFold(principal.Role, "GUEST") {
+			return false
+		}
+		if principal.HasRole("DEVELOPER") {
+			return true
+		}
+		return principal.HasAnyRole(allowedRoles...)
+	}
+}
+
+// Always returns a static boolean evaluator.
+func Always(value bool) Evaluator {
+	return func(_ context.Context, _ security.Principal) bool {
+		return value
+	}
+}
+
+// RequireRoleOrSelf returns an Evaluator checking if the principal matches any of the allowed roles,
+// OR if the Gin route parameter 'id' matches the principal's UserID.
+func RequireRoleOrSelf(allowedRoles ...string) Evaluator {
+	return func(ctx context.Context, principal security.Principal) bool {
+		if !principal.IsAuthenticated() {
+			return false
+		}
+		if principal.HasRole("DEVELOPER") || principal.HasAnyRole(allowedRoles...) {
+			return true
+		}
+		if c, ok := ctx.(*gin.Context); ok {
+			idStr := c.Param("id")
+			if idStr != "" && principal.UserID == idStr {
+				return true
+			}
+		}
+		return false
+	}
+}

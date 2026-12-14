@@ -1,0 +1,198 @@
+package config
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/joho/godotenv"
+)
+
+func isolateTestEnv(t *testing.T) {
+	t.Helper()
+	tmpDir := t.TempDir()
+	origDir, err := os.Getwd()
+	if err == nil {
+		if chErr := os.Chdir(tmpDir); chErr == nil {
+			t.Cleanup(func() {
+				_ = os.Chdir(origDir)
+			})
+		}
+	}
+	t.Setenv("AWS_SECRET_NAME", "")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DB_SSLMODE", "")
+	t.Setenv("KEYCLOAK_SERVICE_ACCOUNTS", "")
+	t.Setenv("SERVICE_ACCOUNTS_FILE", filepath.Join(tmpDir, "missing-service-accounts.json"))
+}
+
+func TestLoadConfigEnvironments(t *testing.T) {
+	t.Run("defaults to prod", func(t *testing.T) {
+		isolateTestEnv(t)
+		t.Setenv("ENVIRONMENT", "")
+		cfg := LoadConfig()
+		if cfg.Environment != "prod" {
+			t.Errorf("expected prod, got %s", cfg.Environment)
+		}
+		if !cfg.CookieSecure {
+			t.Errorf("expected CookieSecure=true in prod")
+		}
+	})
+
+	t.Run("normalizes aliases", func(t *testing.T) {
+		isolateTestEnv(t)
+		if got := LoadConfig("development").Environment; got != "dev" {
+			t.Errorf("expected dev, got %s", got)
+		}
+		if got := LoadConfig("production").Environment; got != "prod" {
+			t.Errorf("expected prod, got %s", got)
+		}
+		if got := LoadConfig("local").Environment; got != "local" {
+			t.Errorf("expected local, got %s", got)
+		}
+	})
+}
+
+func TestLoadConfigKeycloakAndDatabaseURL(t *testing.T) {
+	isolateTestEnv(t)
+	t.Setenv("DB_USER", "app_user")
+	t.Setenv("DB_PASSWORD", "p@ss#word/1?2%")
+	t.Setenv("DB_HOST", "db.local")
+	t.Setenv("DB_PORT", "5432")
+	t.Setenv("DB_DATABASE", "appdb")
+	t.Setenv("DB_SCHEMA", "app")
+	t.Setenv("DB_SSLMODE", "require")
+	t.Setenv("KEYCLOAK_BASE_URL", "auth.example.com/")
+	t.Setenv("KEYCLOAK_AUTHN_CLIENT_ID", "app-authn")
+	t.Setenv("KEYCLOAK_AUTHZ_CLIENT_ID", "authz")
+	t.Setenv("BACKEND_BASE_URL", "http://localhost:8000")
+	t.Setenv("KEYCLOAK_SERVICE_ACCOUNTS", `{"myrealm":{"clientID":"app-authn","clientSecret":"env-secret"}}`)
+
+	cfg := LoadConfig("local")
+
+	wantURL := "postgres://app_user:p%40ss%23word%2F1%3F2%25@db.local:5432/appdb?search_path=app&sslmode=require"
+	if cfg.DatabaseURL != wantURL {
+		t.Errorf("unexpected DatabaseURL:\ngot:  %s\nwant: %s", cfg.DatabaseURL, wantURL)
+	}
+	if cfg.KeycloakBaseURL != "https://auth.example.com" {
+		t.Errorf("unexpected KeycloakBaseURL: %s", cfg.KeycloakBaseURL)
+	}
+	if cfg.KeycloakRedirectURI() != "http://localhost:8000/api/auth/callback" {
+		t.Errorf("unexpected redirect URI: %s", cfg.KeycloakRedirectURI())
+	}
+	if cfg.KeycloakIssuerURL("myrealm") != "https://auth.example.com/realms/myrealm" {
+		t.Errorf("unexpected issuer URL: %s", cfg.KeycloakIssuerURL("myrealm"))
+	}
+	cred, ok := cfg.GetServiceAccount("myrealm")
+	if !ok || cred.ClientID != "app-authn" || cred.ClientSecret != "env-secret" {
+		t.Fatalf("unexpected service account: %+v ok=%v", cred, ok)
+	}
+	if _, ok := cfg.GetServiceAccount(""); ok {
+		t.Errorf("expected empty realm lookup to return false")
+	}
+	if got := ExtractRealmFromIssuer("https://auth.example.com/realms/myrealm/protocol/openid-connect"); got != "myrealm" {
+		t.Errorf("expected realm myrealm, got %s", got)
+	}
+}
+
+func TestFetchAndSaveServiceAccounts(t *testing.T) {
+	isolateTestEnv(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/realms/master/protocol/openid-connect/token":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"access_token": "master-admin-token",
+				"token_type":   "Bearer",
+				"expires_in":   300,
+			})
+		case r.Method == http.MethodGet && (r.URL.Path == "/admin/realms" || r.URL.Path == "/admin/realms/"):
+			_ = json.NewEncoder(w).Encode([]map[string]interface{}{
+				{"realm": "master"},
+				{"realm": "tenant-a"},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/tenant-a/clients":
+			_ = json.NewEncoder(w).Encode([]map[string]interface{}{
+				{"id": "uuid-a", "clientId": "app-authn"},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/tenant-a/clients/uuid-a/client-secret":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"type":  "secret",
+				"value": "secret-tenant-a",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	svcFile := filepath.Join(t.TempDir(), "nested", "service-accounts.json")
+	t.Setenv("SERVICE_ACCOUNTS_FILE", svcFile)
+
+	cfg := &Config{
+		KeycloakBaseURL:       server.URL,
+		KeycloakAuthnClientID: "app-authn",
+		KeycloakAdminUsername: "admin",
+		KeycloakAdminPassword: "admin-password",
+	}
+
+	if err := FetchAndSaveServiceAccounts(context.Background(), cfg); err != nil {
+		t.Fatalf("FetchAndSaveServiceAccounts failed: %v", err)
+	}
+
+	loaded, err := LoadServiceAccounts()
+	if err != nil {
+		t.Fatalf("LoadServiceAccounts failed: %v", err)
+	}
+	if _, exists := loaded["master"]; exists {
+		t.Errorf("expected master realm to be excluded")
+	}
+	if loaded["tenant-a"].ClientSecret != "secret-tenant-a" {
+		t.Errorf("unexpected credentials: %+v", loaded["tenant-a"])
+	}
+}
+
+func TestFormatSecretAsEnvPreservesSpecialCharacters(t *testing.T) {
+	rawJSON := `{"DB_PASSWORD":"p@ss $VAR #not-comment","PORT":5432,"ENABLED":true}`
+	formatted := formatSecretAsEnv(rawJSON)
+
+	parsed, err := godotenv.Unmarshal(formatted)
+	if err != nil {
+		t.Fatalf("godotenv.Unmarshal failed: %v", err)
+	}
+	if parsed["DB_PASSWORD"] != "p@ss $VAR #not-comment" {
+		t.Errorf("expected DB_PASSWORD preserved verbatim, got %q", parsed["DB_PASSWORD"])
+	}
+	if parsed["PORT"] != "5432" || parsed["ENABLED"] != "true" {
+		t.Errorf("unexpected scalar values: PORT=%q ENABLED=%q", parsed["PORT"], parsed["ENABLED"])
+	}
+}
+
+func TestParseDBPoolConfig(t *testing.T) {
+	isolateTestEnv(t)
+	t.Setenv("DB_POOL_MAX_CONNS", "10")
+	t.Setenv("DB_POOL_MIN_CONNS", "1")
+	t.Setenv("DB_POOL_MAX_CONN_IDLE_TIME", "5m")
+	t.Setenv("DB_POOL_MAX_CONN_LIFETIME", "30m")
+
+	cfg := LoadConfig("local")
+	poolCfg, err := cfg.ParseDBPoolConfig()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if poolCfg.MaxConns != 10 || poolCfg.MinConns != 1 || poolCfg.MaxConnIdleTime != 5*time.Minute || poolCfg.MaxConnLifetime != 30*time.Minute {
+		t.Fatalf("unexpected pool config: %+v", poolCfg)
+	}
+
+	invalid := Config{DBPoolMaxConns: "5", DBPoolMinConns: "6", DBPoolMaxConnIdleTime: "5m", DBPoolMaxConnLifetime: "30m"}
+	if _, err := invalid.ParseDBPoolConfig(); err == nil {
+		t.Fatalf("expected error when min > max")
+	}
+}
