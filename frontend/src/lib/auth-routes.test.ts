@@ -1,0 +1,84 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { snakeToCamelKeys } from "./transformers.ts";
+import {
+  API_USER_BY_ID_ROUTE,
+  API_USER_ROLE_ROUTE,
+  DASHBOARD_PAGE_ROUTE,
+  USERS_PAGE_ROUTE,
+  getKeycloakLoginUrl,
+  isPublicPageRoute,
+  LANDING_PAGE_ROUTE,
+} from "../routes.ts";
+
+describe("isPublicPageRoute", () => {
+  it("matches landing route and rejects protected or empty paths", () => {
+    assert.equal(isPublicPageRoute(LANDING_PAGE_ROUTE), true);
+    assert.equal(isPublicPageRoute(DASHBOARD_PAGE_ROUTE), false);
+    assert.equal(isPublicPageRoute(USERS_PAGE_ROUTE), false);
+    assert.equal(isPublicPageRoute(""), false);
+    assert.equal(isPublicPageRoute(null), false);
+    assert.equal(isPublicPageRoute(undefined), false);
+  });
+});
+
+describe("getKeycloakLoginUrl", () => {
+  it("returns null when NEXT_PUBLIC_REALM_NAME is unset", () => {
+    const prev = process.env.NEXT_PUBLIC_REALM_NAME;
+    try {
+      delete process.env.NEXT_PUBLIC_REALM_NAME;
+      assert.equal(getKeycloakLoginUrl("/dashboard"), null);
+    } finally {
+      if (prev !== undefined) process.env.NEXT_PUBLIC_REALM_NAME = prev;
+    }
+  });
+
+  it("preserves safe relative paths with query strings and includes realm", () => {
+    const prev = process.env.NEXT_PUBLIC_REALM_NAME;
+    try {
+      process.env.NEXT_PUBLIC_REALM_NAME = "demo";
+      const raw = getKeycloakLoginUrl("/users?search=alice");
+      assert.ok(raw);
+      const url = new URL(raw);
+      assert.equal(url.pathname, "/api/auth/login");
+      assert.equal(url.searchParams.get("realm"), "demo");
+      assert.ok(url.searchParams.get("redirect_uri")?.endsWith("/users?search=alice"));
+    } finally {
+      if (prev === undefined) delete process.env.NEXT_PUBLIC_REALM_NAME;
+      else process.env.NEXT_PUBLIC_REALM_NAME = prev;
+    }
+  });
+
+  it("falls back to dashboard for open-redirect payloads", () => {
+    const prev = process.env.NEXT_PUBLIC_REALM_NAME;
+    try {
+      process.env.NEXT_PUBLIC_REALM_NAME = "demo";
+      for (const unsafe of ["//evil.com", "/\\evil.com", "https://evil.com/phish", ""]) {
+        const raw = getKeycloakLoginUrl(unsafe);
+        assert.ok(raw);
+        const url = new URL(raw);
+        assert.ok(
+          url.searchParams.get("redirect_uri")?.endsWith(DASHBOARD_PAGE_ROUTE),
+          `expected dashboard fallback for ${unsafe}`,
+        );
+      }
+    } finally {
+      if (prev === undefined) delete process.env.NEXT_PUBLIC_REALM_NAME;
+      else process.env.NEXT_PUBLIC_REALM_NAME = prev;
+    }
+  });
+});
+
+describe("user API route builders & snakeToCamelKeys", () => {
+  it("encodes user IDs in /api/users routes", () => {
+    assert.equal(API_USER_BY_ID_ROUTE("u-123"), "/api/users/u-123");
+    assert.equal(API_USER_ROLE_ROUTE("u/123"), "/api/users/u%2F123/role");
+  });
+
+  it("recursively converts snake_case keys to camelCase", () => {
+    assert.deepEqual(
+      snakeToCamelKeys({ email_verified: true, next_offset: 10, users: [{ created_at: "2026-01-01" }] }),
+      { emailVerified: true, nextOffset: 10, users: [{ createdAt: "2026-01-01" }] },
+    );
+  });
+});
