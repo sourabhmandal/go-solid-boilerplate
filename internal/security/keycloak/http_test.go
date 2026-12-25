@@ -68,7 +68,7 @@ func TestLoginRedirectAndPKCE(t *testing.T) {
 
 	// Valid realm redirects with PKCE S256
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/auth/login?realm=tenant-a&kc_idp_hint=google&redirect_uri=http://localhost:3000/dashboard", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/auth/login?realm=tenant-a&kc_idp_hint=google&redirect_uri=http://localhost:3000/home", nil))
 	if w.Code != http.StatusFound {
 		t.Fatalf("expected 302, got %d", w.Code)
 	}
@@ -87,14 +87,21 @@ func TestLoginRedirectAndPKCE(t *testing.T) {
 
 func TestSanitizeReturnToBlocksOpenRedirect(t *testing.T) {
 	base := "http://localhost:3000"
-	if got := sanitizeReturnTo("https://evil.example.com/phish", base); got != base {
+	wantFallback := "http://localhost:3000/home"
+	if got := sanitizeReturnTo("", base); got != wantFallback {
+		t.Errorf("expected empty returnTo to fall back to %s, got %s", wantFallback, got)
+	}
+	if got := sanitizeReturnTo("https://evil.example.com/phish", base); got != wantFallback {
 		t.Errorf("expected external URL blocked, got %s", got)
 	}
-	if got := sanitizeReturnTo("//evil.example.com", base); got != base {
+	if got := sanitizeReturnTo("//evil.example.com", base); got != wantFallback {
 		t.Errorf("expected protocol-relative URL blocked, got %s", got)
 	}
-	if got := sanitizeReturnTo("/dashboard", base); got != "http://localhost:3000/dashboard" {
+	if got := sanitizeReturnTo("/home", base); got != "http://localhost:3000/home" {
 		t.Errorf("expected relative path resolved, got %s", got)
+	}
+	if got := sanitizeReturnTo("/users", base); got != "http://localhost:3000/users" {
+		t.Errorf("expected relative path /users resolved, got %s", got)
 	}
 }
 
@@ -155,7 +162,7 @@ func TestCallbackSetsStatelessAuthCookies(t *testing.T) {
 	r.GET("/api/auth/callback", h.Callback)
 
 	loginW := httptest.NewRecorder()
-	r.ServeHTTP(loginW, httptest.NewRequest(http.MethodGet, "/api/auth/login?realm=tenant-a&redirect_uri=http://localhost:3000/dashboard", nil))
+	r.ServeHTTP(loginW, httptest.NewRequest(http.MethodGet, "/api/auth/login?realm=tenant-a&redirect_uri=http://localhost:3000/home", nil))
 	loc, _ := url.Parse(loginW.Header().Get("Location"))
 	stateParam := loc.Query().Get("state")
 
@@ -182,8 +189,8 @@ func TestCallbackSetsStatelessAuthCookies(t *testing.T) {
 	cbW := httptest.NewRecorder()
 	r.ServeHTTP(cbW, cbReq)
 
-	if cbW.Code != http.StatusFound || cbW.Header().Get("Location") != "http://localhost:3000/dashboard" {
-		t.Fatalf("expected 302 to dashboard, got %d loc=%q", cbW.Code, cbW.Header().Get("Location"))
+	if cbW.Code != http.StatusFound || cbW.Header().Get("Location") != "http://localhost:3000/home" {
+		t.Fatalf("expected 302 to home, got %d loc=%q", cbW.Code, cbW.Header().Get("Location"))
 	}
 
 	gotCookies := make(map[string]string)

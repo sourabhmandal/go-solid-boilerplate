@@ -4,7 +4,7 @@ import { snakeToCamelKeys } from "./transformers.ts";
 import {
   API_USER_BY_ID_ROUTE,
   API_USER_ROLE_ROUTE,
-  DASHBOARD_PAGE_ROUTE,
+  HOME_PAGE_ROUTE,
   USERS_PAGE_ROUTE,
   getBackendBaseUrl,
   getKeycloakLoginUrl,
@@ -15,7 +15,7 @@ import {
 describe("isPublicPageRoute", () => {
   it("matches landing route and rejects protected or empty paths", () => {
     assert.equal(isPublicPageRoute(LANDING_PAGE_ROUTE), true);
-    assert.equal(isPublicPageRoute(DASHBOARD_PAGE_ROUTE), false);
+    assert.equal(isPublicPageRoute(HOME_PAGE_ROUTE), false);
     assert.equal(isPublicPageRoute(USERS_PAGE_ROUTE), false);
     assert.equal(isPublicPageRoute(""), false);
     assert.equal(isPublicPageRoute(null), false);
@@ -28,7 +28,7 @@ describe("getKeycloakLoginUrl", () => {
     const prev = process.env.NEXT_PUBLIC_REALM_NAME;
     try {
       delete process.env.NEXT_PUBLIC_REALM_NAME;
-      assert.equal(getKeycloakLoginUrl("/dashboard"), null);
+      assert.equal(getKeycloakLoginUrl("/home"), null);
     } finally {
       if (prev !== undefined) process.env.NEXT_PUBLIC_REALM_NAME = prev;
     }
@@ -50,7 +50,7 @@ describe("getKeycloakLoginUrl", () => {
     }
   });
 
-  it("falls back to dashboard for open-redirect and control-character payloads", () => {
+  it("falls back to home for open-redirect and control-character payloads", () => {
     const prev = process.env.NEXT_PUBLIC_REALM_NAME;
     try {
       process.env.NEXT_PUBLIC_REALM_NAME = "demo";
@@ -60,7 +60,7 @@ describe("getKeycloakLoginUrl", () => {
         "/\t/evil.com",
         "/\n/evil.com",
         "/\r\\evil.com",
-        "/dashboard\\evil",
+        "/home\\evil",
         "https://evil.com/phish",
         "",
       ]) {
@@ -68,8 +68,8 @@ describe("getKeycloakLoginUrl", () => {
         assert.ok(raw);
         const url = new URL(raw);
         assert.ok(
-          url.searchParams.get("redirect_uri")?.endsWith(DASHBOARD_PAGE_ROUTE),
-          `expected dashboard fallback for ${JSON.stringify(unsafe)}`,
+          url.searchParams.get("redirect_uri")?.endsWith(HOME_PAGE_ROUTE),
+          `expected home fallback for ${JSON.stringify(unsafe)}`,
         );
       }
     } finally {

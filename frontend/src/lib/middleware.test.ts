@@ -5,7 +5,7 @@ import * as nodeModule from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { NextRequest } from "next/server.js";
-import { DASHBOARD_PAGE_ROUTE, getKeycloakLoginUrl } from "../routes.ts";
+import { HOME_PAGE_ROUTE, getKeycloakLoginUrl } from "../routes.ts";
 
 const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -57,7 +57,7 @@ registerHooksFn({
 });
 
 describe("Auth middleware", () => {
-  it("allows unauthenticated public landing route and redirects signed-in users to /dashboard", async () => {
+  it("allows unauthenticated public landing route and redirects signed-in users to /home", async () => {
     const { middleware } = await import("../middleware.ts");
 
     const publicRes = await middleware(new NextRequest("http://localhost:3000/"));
@@ -69,7 +69,7 @@ describe("Auth middleware", () => {
       }),
     );
     assert.equal(authedAccessRes.status, 307);
-    assert.equal(authedAccessRes.headers.get("location"), `http://localhost:3000${DASHBOARD_PAGE_ROUTE}`);
+    assert.equal(authedAccessRes.headers.get("location"), `http://localhost:3000${HOME_PAGE_ROUTE}`);
 
     const authedRefreshRes = await middleware(
       new NextRequest("http://localhost:3000/", {
@@ -77,7 +77,7 @@ describe("Auth middleware", () => {
       }),
     );
     assert.equal(authedRefreshRes.status, 307);
-    assert.equal(authedRefreshRes.headers.get("location"), `http://localhost:3000${DASHBOARD_PAGE_ROUTE}`);
+    assert.equal(authedRefreshRes.headers.get("location"), `http://localhost:3000${HOME_PAGE_ROUTE}`);
 
     // Must NOT redirect loop when / carries ?error= or ?error_description= alongside a stale cookie
     const errorWithCookieRes = await middleware(
@@ -104,7 +104,7 @@ describe("Auth middleware", () => {
     assert.equal(re.test("/api-keys"), true);
     assert.equal(re.test("/images-gallery"), true);
     assert.equal(re.test("/robots-settings"), true);
-    assert.equal(re.test("/dashboard"), true);
+    assert.equal(re.test("/home"), true);
 
     // Excluded routes MUST NOT match middleware
     assert.equal(re.test("/api/health"), false);
@@ -121,7 +121,7 @@ describe("Auth middleware", () => {
 
     try {
       const okRes = await middleware(
-        new NextRequest("http://localhost:3000/dashboard", {
+        new NextRequest("http://localhost:3000/home", {
           headers: { cookie: "access_token=valid-token" },
         }),
       );
@@ -170,7 +170,7 @@ describe("Auth middleware", () => {
       };
 
       const refreshedRes = await middleware(
-        new NextRequest("http://localhost:3000/dashboard", {
+        new NextRequest("http://localhost:3000/home", {
           headers: { cookie: "refresh_token=old-refresh" },
         }),
       );
@@ -189,12 +189,12 @@ describe("Auth middleware", () => {
       };
 
       const revokedRes = await middleware(
-        new NextRequest("http://localhost:3000/dashboard", {
+        new NextRequest("http://localhost:3000/home", {
           headers: { cookie: "refresh_token=revoked" },
         }),
       );
       assert.equal(revokedRes.status, 307);
-      assert.equal(revokedRes.headers.get("location"), getKeycloakLoginUrl("/dashboard"));
+      assert.equal(revokedRes.headers.get("location"), getKeycloakLoginUrl("/home"));
       assert.deepEqual(revokedRes.headers.getSetCookie(), [
         "refresh_token=; Max-Age=0; Path=/; HttpOnly",
       ]);
@@ -205,12 +205,12 @@ describe("Auth middleware", () => {
       };
 
       const networkErrRes = await middleware(
-        new NextRequest("http://localhost:3000/dashboard", {
+        new NextRequest("http://localhost:3000/home", {
           headers: { cookie: "refresh_token=old-refresh" },
         }),
       );
       assert.equal(networkErrRes.status, 307);
-      assert.equal(networkErrRes.headers.get("location"), getKeycloakLoginUrl("/dashboard"));
+      assert.equal(networkErrRes.headers.get("location"), getKeycloakLoginUrl("/home"));
     } finally {
       g.fetch = origFetch;
       if (prevRealm === undefined) delete process.env.NEXT_PUBLIC_REALM_NAME;

@@ -115,7 +115,7 @@ describe("API fetch client & single-flight 401 redirect", () => {
       resetRedirectStateForTests();
       g.window = {
         location: {
-          pathname: "/dashboard",
+          pathname: "/home",
           search: "?tab=1",
           replace(url: string) {
             redirectedUrls.push(url);
@@ -138,7 +138,7 @@ describe("API fetch client & single-flight 401 redirect", () => {
       ]);
 
       assert.equal(redirectedUrls.length, 1);
-      assert.equal(redirectedUrls[0], getKeycloakLoginUrl("/dashboard?tab=1"));
+      assert.equal(redirectedUrls[0], getKeycloakLoginUrl("/home?tab=1"));
 
       // When NEXT_PUBLIC_REALM_NAME is unset, redirect safely to /?error=... instead of /api/auth/login
       delete process.env.NEXT_PUBLIC_REALM_NAME;
@@ -199,7 +199,7 @@ describe("authAPI.logout", () => {
 
     try {
       // Failure case: should NOT navigate away
-      const locationState = { pathname: "/dashboard", href: "/dashboard" };
+      const locationState = { pathname: "/home", href: "/home" };
       g.window = { location: locationState };
       g.fetch = async () =>
         new Response(JSON.stringify({ message: "backend unavailable" }), {
@@ -209,7 +209,7 @@ describe("authAPI.logout", () => {
 
       const failRes = await authAPI.logout();
       assert.equal(failRes.success, false);
-      assert.equal(locationState.href, "/dashboard");
+      assert.equal(locationState.href, "/home");
 
       // Success case: should navigate to /
       g.fetch = async () =>

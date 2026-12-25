@@ -74,7 +74,7 @@ function UsersManagementContent() {
 
         <search>
           <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-            <label htmlFor="user-search" className="visually-hidden">
+            <label htmlFor="user-search" className="sr-only">
               Search users
             </label>
             <input
@@ -167,7 +167,7 @@ function UsersManagementContent() {
                           </span>
                         }
                       >
-                        <label htmlFor={`role-${item.id}`} className="visually-hidden">
+                        <label htmlFor={`role-${item.id}`} className="sr-only">
                           Role for {item.name}
                         </label>
                         <select

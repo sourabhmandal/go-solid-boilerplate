@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
   API_AUTH_REFRESH_ROUTE,
-  DASHBOARD_PAGE_ROUTE,
+  HOME_PAGE_ROUTE,
   getBackendBaseUrl,
   getKeycloakLoginUrl,
   isPublicPageRoute,
@@ -70,7 +70,7 @@ async function refreshSession(request: NextRequest): Promise<Response | null> {
 
 /**
  * Enforces server-side authentication on all page routes:
- * - Public routes remain accessible without a session (`/` redirects signed-in users to /dashboard).
+ * - Public routes remain accessible without a session (`/` redirects signed-in users to /home).
  * - Protected routes pass through with an active `access_token`, transparently refresh via
  *   `POST /api/auth/refresh` when only `refresh_token` is present, and redirect to Keycloak login
  *   whenever no session exists or refresh fails.
@@ -86,7 +86,7 @@ export async function middleware(request: NextRequest) {
       request.nextUrl.searchParams.has("error") ||
       request.nextUrl.searchParams.has("error_description");
     if (pathname === LANDING_PAGE_ROUTE && hasSession && !hasAuthError) {
-      return NextResponse.redirect(new URL(DASHBOARD_PAGE_ROUTE, request.url));
+      return NextResponse.redirect(new URL(HOME_PAGE_ROUTE, request.url));
     }
     return NextResponse.next();
   }

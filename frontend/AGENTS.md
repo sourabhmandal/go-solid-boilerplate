@@ -5,20 +5,20 @@
 This `frontend/` application is an **AuthN / AuthZ starter shell** paired with `go-backend-template`.
 It intentionally ships **minimal UI** and a **complete, migrated CampusBook authentication, authorization, and API layer** so you (humans and LLMs) can build domain features directly on top of working Keycloak authentication and backend-driven authorization without re-implementing auth plumbing.
 
-Do **not** treat the starter `/dashboard` or `/users` UI as a finished product — extend or replace the dashboard content with your application's features while keeping the auth shell architecture intact.
+Do **not** treat the starter `/home` or `/users` UI as a finished product — extend or replace the home page content with your application's features while keeping the auth shell architecture intact.
 
 ## Built-In AuthN / AuthZ Architecture
 
 | Layer | File(s) | Responsibility |
 | --- | --- | --- |
 | Route registry & login URL | `src/routes.ts` | Public vs. protected routes (`PUBLIC_PAGE_ROUTES`), open-redirect-safe `getKeycloakLoginUrl`, and backend endpoint constants (`/api/auth/*`, `/api/config`, `/api/users/*`). |
-| Server-side auth gate | `src/middleware.ts` | Redirects signed-in users from `/` to `/dashboard`; protects every non-public route; transparently refreshes expired sessions via `POST /api/auth/refresh` and forwards `Set-Cookie`; redirects unauthenticated requests to Keycloak login (or `/?error=...` if `NEXT_PUBLIC_REALM_NAME` is unset). |
+| Server-side auth gate | `src/middleware.ts` | Redirects signed-in users from `/` to `/home`; protects every non-public route; transparently refreshes expired sessions via `POST /api/auth/refresh` and forwards `Set-Cookie`; redirects unauthenticated requests to Keycloak login (or `/?error=...` if `NEXT_PUBLIC_REALM_NAME` is unset). |
 | Credentialed HTTP client | `src/api/fetch.ts` | Sends `credentials: "include"` on every request, converts backend `snake_case` JSON to `camelCase`, shows error toasts for non-401 failures, and performs a single-flight browser redirect to Keycloak login on HTTP 401. |
 | React Query hook factories | `src/api/hoc.ts` | `createApiQueryHook`, `createApiInfiniteQueryHook`, `createApiMutationHook` — standard builders for all new domain API modules. |
 | AuthN API & context | `src/api/auth.ts`, `src/hooks/auth/` | `AuthProvider` / `useAuth()` (`GET /api/auth/me` enabled on protected routes only), `useUpdateMe()` (`PUT /api/auth/me`), `authAPI.logout()` (`POST /api/auth/logout`). |
 | Dynamic AuthZ (`UIConfig`) | `src/api/config.ts`, `src/hooks/use-ui-config.tsx`, `src/components/config-guard.tsx` | Fetches `GET /api/config` once auth settles, normalizes snake/camel keys, fails closed to `{}`, and gates UI via `<ConfigGuard>` / `useUIConfig`. |
 | Keycloak UMA User API | `src/api/user.ts` | Full hooks for `GET /api/users`, `GET /api/users/:id`, `PUT /api/users/:id`, `PUT /api/users/:id/role`, and `DELETE /api/users/:id`. |
-| Minimal protected shell | `src/app/(protected)/`, `src/components/sidebar-nav.tsx`, `src/components/account-settings-dialog.tsx` | App shell with `UIConfig`-driven sidebar, native `<dialog>` account settings modal, session/permissions inspector (`/dashboard`), and minimal UMA users table (`/users`). |
+| Minimal protected shell | `src/app/(protected)/`, `src/components/app-sidebar.tsx`, `src/components/account-settings-dialog.tsx` | App shell with `UIConfig`-driven sidebar, native `<dialog>` account settings modal, starter home page (`/home`), and minimal UMA users table (`/users`). |
 
 ## Non-Negotiable AuthN / AuthZ Invariants
 

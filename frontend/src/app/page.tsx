@@ -1,5 +1,5 @@
 import { AlertCircle, LogIn, ShieldCheck } from "lucide-react";
-import { DASHBOARD_PAGE_ROUTE, getKeycloakLoginUrl } from "@/routes";
+import { HOME_PAGE_ROUTE, getKeycloakLoginUrl } from "@/routes";
 
 type LandingPageProps = {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -9,25 +9,16 @@ export default async function LandingPage({ searchParams }: LandingPageProps) {
   const params = await searchParams;
   const rawError = params.error_description || params.error;
   const error = Array.isArray(rawError) ? rawError[0] : rawError;
-  const loginUrl = getKeycloakLoginUrl(DASHBOARD_PAGE_ROUTE);
+  const loginUrl = getKeycloakLoginUrl(HOME_PAGE_ROUTE);
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
       <header className="border-b border-border">
-        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-4xl items-center px-4 sm:px-6">
           <div className="flex items-center gap-2 font-semibold text-sm">
             <ShieldCheck className="size-4 text-primary" aria-hidden="true" />
             <span>Auth Shell</span>
           </div>
-          {loginUrl ? (
-            <a
-              href={loginUrl}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
-            >
-              <LogIn className="size-3.5" aria-hidden="true" />
-              <span>Sign in</span>
-            </a>
-          ) : null}
         </div>
       </header>
 

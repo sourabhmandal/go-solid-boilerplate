@@ -1,19 +1,36 @@
 import type { ReactNode } from "react";
-import { SidebarNav } from "@/components/sidebar-nav";
+import { AppSidebar } from "@/components/app-sidebar";
+import { NavActions } from "@/components/nav-actions";
+import { ProtectedBreadcrumb } from "@/components/protected-breadcrumb";
+import { Separator } from "@/components/ui/separator";
+import {
+  SidebarInset,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/components/ui/sidebar";
 
 export default function ProtectedLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
-      <a
-        href="#main-content"
-        className="visually-hidden fixed left-3 top-3 z-50 rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground"
-      >
-        Skip to main content
-      </a>
-      <SidebarNav />
-      <main id="main-content" tabIndex={-1} className="flex-1 p-5 sm:p-8">
-        <div className="mx-auto max-w-4xl">{children}</div>
-      </main>
-    </div>
+    <SidebarProvider>
+      <AppSidebar />
+      <SidebarInset>
+        <header className="flex h-14 shrink-0 items-center gap-2">
+          <div className="flex flex-1 items-center gap-2 px-3">
+            <SidebarTrigger />
+            <Separator
+              orientation="vertical"
+              className="mr-2 data-vertical:h-4 data-vertical:self-auto"
+            />
+            <ProtectedBreadcrumb />
+          </div>
+          <div className="ml-auto px-3">
+            <NavActions />
+          </div>
+        </header>
+        <div className="flex flex-1 flex-col gap-4 px-4 py-10">
+          {children}
+        </div>
+      </SidebarInset>
+    </SidebarProvider>
   );
 }

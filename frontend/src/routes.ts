@@ -1,6 +1,6 @@
 // Page Routes
 export const LANDING_PAGE_ROUTE = "/";
-export const DASHBOARD_PAGE_ROUTE = "/dashboard";
+export const HOME_PAGE_ROUTE = "/home";
 export const USERS_PAGE_ROUTE = "/users";
 
 /**
@@ -65,7 +65,7 @@ export function getKeycloakRealm(): string {
  * Builds the backend Keycloak OAuth2 + PKCE login URL with a validated relative redirect target.
  * Returns null if NEXT_PUBLIC_REALM_NAME is not configured, preventing HTTP 400 errors on login.
  */
-export function getKeycloakLoginUrl(returnToPath: string = DASHBOARD_PAGE_ROUTE): string | null {
+export function getKeycloakLoginUrl(returnToPath: string = HOME_PAGE_ROUTE): string | null {
   const realm = getKeycloakRealm();
   if (!realm) {
     return null;
@@ -77,7 +77,7 @@ export function getKeycloakLoginUrl(returnToPath: string = DASHBOARD_PAGE_ROUTE)
     returnToPath.startsWith("/") &&
     !returnToPath.startsWith("//")
       ? returnToPath
-      : DASHBOARD_PAGE_ROUTE;
+      : HOME_PAGE_ROUTE;
 
   const frontendBase = getFrontendBaseUrl();
   const redirectTarget = frontendBase ? `${frontendBase}${safePath}` : safePath;

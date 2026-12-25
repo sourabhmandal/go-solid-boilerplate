@@ -180,7 +180,7 @@ export function AccountSettingsDialog({ open, onOpenChange }: AccountSettingsDia
       aria-labelledby={titleId}
       onClose={handleClose}
       {...dialogExtraProps}
-      className="m-auto w-[min(94vw,36rem)] max-h-[88vh] rounded-lg border border-border bg-card p-0 text-card-foreground shadow-xl open:flex open:flex-col"
+      className="m-auto w-[min(94vw,36rem)] max-h-[88vh] rounded-lg border border-border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-black/50 open:flex open:flex-col"
     >
       <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
         <div className="min-w-0">

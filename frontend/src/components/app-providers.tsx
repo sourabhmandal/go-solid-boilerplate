@@ -6,6 +6,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster, toast } from "sonner";
 import { queryClient } from "@/api/main";
 import { ThemeProvider } from "@/components/theme-provider";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/hooks/auth";
 import { UIConfigProvider } from "@/hooks/use-ui-config";
 
@@ -42,11 +43,13 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <AuthProvider>
         <UIConfigProvider>
           <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-            <Suspense fallback={null}>
-              <ErrorToastFromSearchParams />
-            </Suspense>
-            {children}
-            <Toaster />
+            <TooltipProvider>
+              <Suspense fallback={null}>
+                <ErrorToastFromSearchParams />
+              </Suspense>
+              {children}
+              <Toaster />
+            </TooltipProvider>
           </ThemeProvider>
         </UIConfigProvider>
       </AuthProvider>
