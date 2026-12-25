@@ -1,6 +1,8 @@
+name: app-postgres
+
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     container_name: app-postgres
     environment:
       POSTGRES_USER: ${DB_USER:-postgres}

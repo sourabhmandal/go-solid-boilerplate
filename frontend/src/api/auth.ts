@@ -33,8 +33,8 @@ export function normalizeAuthMe(res: AuthMeResponse | null): UserInfo | null {
   const claimsPrimaryRole =
     claims?.role ??
     (Array.isArray(claims?.roles) ? claims.roles[0] : claims?.roles);
-  const rawRole = (user?.role || claimsPrimaryRole || "USER").trim().toUpperCase();
-  const role: Role = VALID_ROLE_SET.has(rawRole) ? (rawRole as Role) : "USER";
+  const rawRole = (user?.role || claimsPrimaryRole || "GUEST").trim().toUpperCase();
+  const role: Role = VALID_ROLE_SET.has(rawRole) ? (rawRole as Role) : "GUEST";
 
   const email = user?.email || claims?.email || "";
   const emailPrefix = email.includes("@") ? email.split("@")[0] : "";

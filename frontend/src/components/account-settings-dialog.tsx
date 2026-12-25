@@ -272,7 +272,7 @@ export function AccountSettingsDialog({ open, onOpenChange }: AccountSettingsDia
                 <p className="truncate text-muted-foreground">{user?.email}</p>
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] font-medium text-secondary-foreground">
-                    {user?.role ?? "USER"}
+                    {user?.role ?? "GUEST"}
                   </span>
                   <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-secondary-foreground">
                     {user?.status ?? "ACTIVE"}

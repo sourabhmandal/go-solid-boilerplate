@@ -179,8 +179,14 @@ describe("normalizeAuthMe", () => {
       authenticated: true,
       user: { id: "u-2", email: "bob@example.com", role: "SUPER_UNKNOWN" },
     });
-    assert.equal(unknownRoleUser?.role, "USER");
+    assert.equal(unknownRoleUser?.role, "GUEST");
     assert.equal(unknownRoleUser?.name, "bob");
+
+    const missingRoleUser = normalizeAuthMe({
+      authenticated: true,
+      user: { id: "u-3", email: "carol@example.com" },
+    });
+    assert.equal(missingRoleUser?.role, "GUEST");
   });
 });
 

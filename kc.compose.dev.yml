@@ -1,0 +1,122 @@
+name: keycloak-dev
+
+services:
+  keycloak-postgres:
+    image: postgres:17-alpine
+    container_name: keycloak-postgres-local
+    restart: unless-stopped
+
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=100"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "effective_cache_size=512MB"
+      - "-c"
+      - "idle_in_transaction_session_timeout=30s"
+      - "-c"
+      - "idle_session_timeout=10min"
+      - "-c"
+      - "log_min_duration_statement=1000"
+
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.local
+        required: false
+
+    environment:
+      POSTGRES_DB: ${KC_DB_URL_DATABASE:-keycloak}
+      POSTGRES_USER: ${KC_DB_USERNAME:?Set database username}
+      POSTGRES_PASSWORD: ${KC_DB_PASSWORD:?Set database password}
+      KC_DB_SCHEMA: ${KC_DB_SCHEMA:-keycloak}
+
+    configs:
+      - source: keycloak_init_schema
+        target: /docker-entrypoint-initdb.d/01-init-schema.sh
+        mode: 0755
+
+    volumes:
+      - keycloak-pg-data:/var/lib/postgresql/data
+
+    networks:
+      - keycloak
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+    shm_size: 256m
+    mem_limit: 512m
+    cpus: "1.0"
+    stop_grace_period: 30s
+
+    security_opt:
+      - no-new-privileges:true
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.1
+    container_name: keycloak-local
+    depends_on:
+      keycloak-postgres:
+        condition: service_healthy
+    command:
+      - "start-dev"
+      - "--spi-theme-static-max-age=-1"
+      - "--spi-theme-cache-themes=false"
+      - "--spi-theme-cache-templates=false"
+    ports:
+      - "8080:8080"
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.local
+        required: false
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:?Set admin username}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Set admin password}
+
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://${KC_DB_URL_HOST:-keycloak-postgres}:${KC_DB_URL_PORT:-5432}/${KC_DB_URL_DATABASE:-keycloak}?currentSchema=${KC_DB_SCHEMA:-keycloak}
+      KC_DB_SCHEMA: ${KC_DB_SCHEMA:-keycloak}
+      KC_DB_USERNAME: ${KC_DB_USERNAME:?Set database username}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?Set database password}
+
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_FEATURES: preview
+      JAVA_OPTS_APPEND: "-Djava.net.preferIPv4Stack=true"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+    networks:
+      - keycloak
+
+configs:
+  keycloak_init_schema:
+    content: |
+      #!/bin/sh
+      set -eu
+      psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" \
+        -v schema="$$KC_DB_SCHEMA" <<'EOSQL'
+        SELECT format('CREATE SCHEMA IF NOT EXISTS %I AUTHORIZATION %I', :'schema', current_user) \gexec
+      EOSQL
+
+volumes:
+  keycloak-pg-data:
+  keycloak-data:
+
+networks:
+  keycloak:
+    name: keycloak-local
