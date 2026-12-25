@@ -49,11 +49,14 @@ export interface AccountSettingsDialogProps {
  */
 export function AccountSettingsDialog({ open, onOpenChange }: AccountSettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const wasOpenRef = useRef(false);
   const titleId = useId();
+  const nameInputId = useId();
+  const phoneInputId = useId();
   const nameErrorId = useId();
   const phoneErrorId = useId();
 
-  const { data: user, isLoading: isFetchingUser, refetch } = useGetMe({ enabled: open });
+  const { data: user, isLoading: isFetchingUser } = useGetMe({ enabled: open });
   const updateMe = useUpdateMe();
   const { theme, resolvedTheme, setTheme } = useTheme();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -74,13 +77,16 @@ export function AccountSettingsDialog({ open, onOpenChange }: AccountSettingsDia
   });
 
   useEffect(() => {
-    if (user) {
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+
+    if (justOpened || (open && user && !isDirty)) {
       reset({
-        name: user.name ?? "",
-        phone: user.phone ?? "",
+        name: user?.name ?? "",
+        phone: user?.phone ?? "",
       });
     }
-  }, [user, reset]);
+  }, [open, user, isDirty, reset]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -139,7 +145,10 @@ export function AccountSettingsDialog({ open, onOpenChange }: AccountSettingsDia
   const handleSignOut = async () => {
     if (isLoggingOut) return;
     setIsLoggingOut(true);
-    await authAPI.logout();
+    const result = await authAPI.logout();
+    if (!result.success) {
+      setIsLoggingOut(false);
+    }
   };
 
   const onSubmit = (data: ProfileFormValues) => {
@@ -153,11 +162,11 @@ export function AccountSettingsDialog({ open, onOpenChange }: AccountSettingsDia
     if (dirtyFields.phone) payload.phone = data.phone.trim();
 
     updateMe.mutate(payload, {
-      onSuccess: async () => {
-        const { data: fresh } = await refetch();
-        if (fresh) {
-          reset({ name: fresh.name ?? "", phone: fresh.phone ?? "" });
-        }
+      onSuccess: (updatedUser) => {
+        reset({
+          name: updatedUser?.name ?? data.name.trim(),
+          phone: updatedUser?.phone ?? data.phone.trim(),
+        });
       },
     });
   };
@@ -280,11 +289,11 @@ export function AccountSettingsDialog({ open, onOpenChange }: AccountSettingsDia
             {/* Editable Self-Profile Fields (PUT /api/auth/me) */}
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <label htmlFor="profile-name" className="block text-xs font-medium">
+                <label htmlFor={nameInputId} className="block text-xs font-medium">
                   Full name <span aria-hidden="true">*</span>
                 </label>
                 <input
-                  id="profile-name"
+                  id={nameInputId}
                   type="text"
                   autoComplete="name"
                   required
@@ -301,11 +310,11 @@ export function AccountSettingsDialog({ open, onOpenChange }: AccountSettingsDia
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="profile-phone" className="block text-xs font-medium">
+                <label htmlFor={phoneInputId} className="block text-xs font-medium">
                   Phone number
                 </label>
                 <input
-                  id="profile-phone"
+                  id={phoneInputId}
                   type="tel"
                   autoComplete="tel"
                   placeholder="+1 555 010 0199"

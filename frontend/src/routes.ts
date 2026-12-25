@@ -43,9 +43,8 @@ export const API_USER_ROLE_ROUTE = (userId: string) =>
  * Returns the configured backend origin without trailing slashes.
  */
 export function getBackendBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_BACKEND_BASE_URL ?? "http://localhost:8000")
-    .trim()
-    .replace(/\/+$/, "");
+  const configured = (process.env.NEXT_PUBLIC_BACKEND_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  return configured || "http://localhost:8000";
 }
 
 /**
@@ -72,10 +71,11 @@ export function getKeycloakLoginUrl(returnToPath: string = DASHBOARD_PAGE_ROUTE)
     return null;
   }
 
+  const hasControlOrBackslash = /[\u0000-\u001f\u007f\\]/.test(returnToPath);
   const safePath =
+    !hasControlOrBackslash &&
     returnToPath.startsWith("/") &&
-    !returnToPath.startsWith("//") &&
-    !returnToPath.startsWith("/\\")
+    !returnToPath.startsWith("//")
       ? returnToPath
       : DASHBOARD_PAGE_ROUTE;
 

@@ -78,6 +78,41 @@ describe("Auth middleware", () => {
     );
     assert.equal(authedRefreshRes.status, 307);
     assert.equal(authedRefreshRes.headers.get("location"), `http://localhost:3000${DASHBOARD_PAGE_ROUTE}`);
+
+    // Must NOT redirect loop when / carries ?error= or ?error_description= alongside a stale cookie
+    const errorWithCookieRes = await middleware(
+      new NextRequest("http://localhost:3000/?error=access_denied", {
+        headers: { cookie: "refresh_token=stale" },
+      }),
+    );
+    assert.equal(errorWithCookieRes.headers.get("x-middleware-next"), "1");
+
+    const errorDescWithCookieRes = await middleware(
+      new NextRequest("http://localhost:3000/?error_description=Realm+missing", {
+        headers: { cookie: "access_token=stale" },
+      }),
+    );
+    assert.equal(errorDescWithCookieRes.headers.get("x-middleware-next"), "1");
+  });
+
+  it("anchors matcher exclusions so prefix-matching protected pages are still guarded", async () => {
+    const { config } = await import("../middleware.ts");
+    const matcherPattern = config.matcher[0];
+    const re = new RegExp(`^${matcherPattern}$`);
+
+    // Protected routes sharing prefixes with static/API exclusions MUST match middleware
+    assert.equal(re.test("/api-keys"), true);
+    assert.equal(re.test("/images-gallery"), true);
+    assert.equal(re.test("/robots-settings"), true);
+    assert.equal(re.test("/dashboard"), true);
+
+    // Excluded routes MUST NOT match middleware
+    assert.equal(re.test("/api/health"), false);
+    assert.equal(re.test("/api"), false);
+    assert.equal(re.test("/images/logo.png"), false);
+    assert.equal(re.test("/favicon.ico"), false);
+    assert.equal(re.test("/robots.txt"), false);
+    assert.equal(re.test("/sitemap.xml"), false);
   });
 
   it("passes through protected route with access_token and redirects unauthenticated requests", async () => {

@@ -82,7 +82,10 @@ export async function middleware(request: NextRequest) {
   const hasSession = Boolean(accessToken || refreshToken);
 
   if (isPublicPageRoute(pathname)) {
-    if (pathname === LANDING_PAGE_ROUTE && hasSession) {
+    const hasAuthError =
+      request.nextUrl.searchParams.has("error") ||
+      request.nextUrl.searchParams.has("error_description");
+    if (pathname === LANDING_PAGE_ROUTE && hasSession && !hasAuthError) {
       return NextResponse.redirect(new URL(DASHBOARD_PAGE_ROUTE, request.url));
     }
     return NextResponse.next();
@@ -107,5 +110,7 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|images).*)"],
+  matcher: [
+    "/((?!api(?:/|$)|_next/static(?:/|$)|_next/image(?:/|$)|favicon\\.ico$|robots\\.txt$|sitemap\\.xml$|images(?:/|$)).*)",
+  ],
 };

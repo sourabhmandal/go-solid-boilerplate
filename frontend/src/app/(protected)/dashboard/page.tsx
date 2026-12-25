@@ -15,6 +15,16 @@ export default function DashboardPage() {
   const { config, isLoading: isConfigLoading, refresh } = useUIConfig();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const handleSignOut = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    const result = await authAPI.logout();
+    if (!result.success) {
+      setIsLoggingOut(false);
+    }
+  };
 
   // Deduplicate snake_case keys from the normalized map (which also contains camelCase aliases).
   const permissionEntries = Object.entries(config)
@@ -50,11 +60,12 @@ export default function DashboardPage() {
           </button>
           <button
             type="button"
-            onClick={() => void authAPI.logout()}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10"
+            disabled={isLoggingOut}
+            onClick={handleSignOut}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
           >
             <LogOut className="size-3.5" aria-hidden="true" />
-            <span>Sign out</span>
+            <span>{isLoggingOut ? "Signing out..." : "Sign out"}</span>
           </button>
         </div>
       </header>

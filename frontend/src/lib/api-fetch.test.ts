@@ -184,8 +184,46 @@ describe("normalizeAuthMe", () => {
   });
 });
 
+describe("authAPI.logout", () => {
+  it("redirects to / on success and stays on page when logout fails", async () => {
+    const { authAPI } = await import("../api/auth.ts");
+    const g = globalThis as Record<string, unknown>;
+    const origWindow = g.window;
+    const origFetch = g.fetch;
+
+    try {
+      // Failure case: should NOT navigate away
+      const locationState = { pathname: "/dashboard", href: "/dashboard" };
+      g.window = { location: locationState };
+      g.fetch = async () =>
+        new Response(JSON.stringify({ message: "backend unavailable" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        });
+
+      const failRes = await authAPI.logout();
+      assert.equal(failRes.success, false);
+      assert.equal(locationState.href, "/dashboard");
+
+      // Success case: should navigate to /
+      g.fetch = async () =>
+        new Response(JSON.stringify({ success: true, message: "logged out" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+
+      const okRes = await authAPI.logout();
+      assert.equal(okRes.success, true);
+      assert.equal(locationState.href, "/");
+    } finally {
+      g.window = origWindow;
+      g.fetch = origFetch;
+    }
+  });
+});
+
 describe("fetchUIConfig", () => {
-  it("preserves snake_case and camelCase keys and fails closed to {} on error", async () => {
+  it("preserves exact raw keys (including digits and acronyms) plus camelCase aliases and fails closed on error", async () => {
     const { fetchUIConfig } = await import("../api/config.ts");
     const g = globalThis as Record<string, unknown>;
     const origFetch = g.fetch;
@@ -193,7 +231,12 @@ describe("fetchUIConfig", () => {
     try {
       g.fetch = async () =>
         new Response(
-          JSON.stringify({ sidebar_nav_home: true, sidebar_nav_users: false }),
+          JSON.stringify({
+            sidebar_nav_home: true,
+            sidebar_nav_users: false,
+            step_2_view: true,
+            user_API_read: true,
+          }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
 
@@ -202,6 +245,8 @@ describe("fetchUIConfig", () => {
       assert.equal(cfg.sidebarNavHome, true);
       assert.equal(cfg.sidebar_nav_users, false);
       assert.equal(cfg.sidebarNavUsers, false);
+      assert.equal(cfg.step_2_view, true);
+      assert.equal(cfg.user_API_read, true);
 
       g.fetch = async () => {
         throw new Error("network down");
@@ -215,6 +260,19 @@ describe("fetchUIConfig", () => {
 });
 
 describe("User management API helpers", () => {
+  it("strips userId from PUT mutation bodies via transform helpers", async () => {
+    const { toUpdateUserBody, toUpdateUserRoleBody } = await import("../api/user.ts");
+
+    assert.deepEqual(
+      toUpdateUserBody({ userId: "u-1", name: "Alice", status: "ACTIVE" }),
+      { name: "Alice", status: "ACTIVE" },
+    );
+    assert.deepEqual(
+      toUpdateUserRoleBody({ userId: "u-1", role: "ADMIN" }),
+      { role: "ADMIN" },
+    );
+  });
+
   it("sends PUT /api/users/:id/role with { role } and DELETE /api/users/:id with credentials: include", async () => {
     const { updateUserRoleApi, deleteUserApi } = await import("../api/user.ts");
     const g = globalThis as Record<string, unknown>;

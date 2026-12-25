@@ -97,16 +97,16 @@ export class AuthAPI {
 
   async logout(): Promise<LogoutResponse> {
     try {
-      return await apiPost<LogoutResponse>(API_AUTH_LOGOUT_ROUTE, {});
+      const res = await apiPost<LogoutResponse>(API_AUTH_LOGOUT_ROUTE, {});
+      if (res?.success && typeof window !== "undefined" && window.location.pathname !== LANDING_PAGE_ROUTE) {
+        window.location.href = LANDING_PAGE_ROUTE;
+      }
+      return res;
     } catch (error) {
       return {
         success: false,
         message: error instanceof Error ? error.message : "Logout failed",
       };
-    } finally {
-      if (typeof window !== "undefined" && window.location.pathname !== LANDING_PAGE_ROUTE) {
-        window.location.href = LANDING_PAGE_ROUTE;
-      }
     }
   }
 }

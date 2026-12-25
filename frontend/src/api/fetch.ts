@@ -26,7 +26,10 @@ export function getApiUrl(url: string): URL {
   return new URL(cleanPath, getBackendBaseUrl());
 }
 
-async function parseJsonBody<T>(res: Response): Promise<T | null> {
+async function parseJsonBody<T>(
+  res: Response,
+  options?: { skipKeyTransform?: boolean },
+): Promise<T | null> {
   const text = await res.text();
   if (!text) {
     return null;
@@ -34,7 +37,7 @@ async function parseJsonBody<T>(res: Response): Promise<T | null> {
 
   try {
     const parsed: unknown = JSON.parse(text);
-    return snakeToCamelKeys<T>(parsed);
+    return (options?.skipKeyTransform ? parsed : snakeToCamelKeys<T>(parsed)) as T;
   } catch {
     return null;
   }
@@ -75,6 +78,7 @@ export async function apiGet<T>(
   headers: Record<string, string> = {},
   params: Record<string | number, QueryParamValue> = {},
   init?: RequestInit,
+  options?: { skipKeyTransform?: boolean },
 ): Promise<T> {
   const apiURL = getApiUrl(url);
   const qp = buildSearchParams(params);
@@ -89,7 +93,7 @@ export async function apiGet<T>(
     ...init,
   });
 
-  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res);
+  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res, options);
   if (!res.ok) {
     handleApiError(res.status, (jsonResponse ?? {}) as ErrorDetails, url);
     throw new Error(extractErrorMessage(jsonResponse as ErrorDetails | null, res.status));

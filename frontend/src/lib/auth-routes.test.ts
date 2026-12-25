@@ -6,6 +6,7 @@ import {
   API_USER_ROLE_ROUTE,
   DASHBOARD_PAGE_ROUTE,
   USERS_PAGE_ROUTE,
+  getBackendBaseUrl,
   getKeycloakLoginUrl,
   isPublicPageRoute,
   LANDING_PAGE_ROUTE,
@@ -49,22 +50,42 @@ describe("getKeycloakLoginUrl", () => {
     }
   });
 
-  it("falls back to dashboard for open-redirect payloads", () => {
+  it("falls back to dashboard for open-redirect and control-character payloads", () => {
     const prev = process.env.NEXT_PUBLIC_REALM_NAME;
     try {
       process.env.NEXT_PUBLIC_REALM_NAME = "demo";
-      for (const unsafe of ["//evil.com", "/\\evil.com", "https://evil.com/phish", ""]) {
+      for (const unsafe of [
+        "//evil.com",
+        "/\\evil.com",
+        "/\t/evil.com",
+        "/\n/evil.com",
+        "/\r\\evil.com",
+        "/dashboard\\evil",
+        "https://evil.com/phish",
+        "",
+      ]) {
         const raw = getKeycloakLoginUrl(unsafe);
         assert.ok(raw);
         const url = new URL(raw);
         assert.ok(
           url.searchParams.get("redirect_uri")?.endsWith(DASHBOARD_PAGE_ROUTE),
-          `expected dashboard fallback for ${unsafe}`,
+          `expected dashboard fallback for ${JSON.stringify(unsafe)}`,
         );
       }
     } finally {
       if (prev === undefined) delete process.env.NEXT_PUBLIC_REALM_NAME;
       else process.env.NEXT_PUBLIC_REALM_NAME = prev;
+    }
+  });
+
+  it("falls back to http://localhost:8000 when NEXT_PUBLIC_BACKEND_BASE_URL is empty or whitespace", () => {
+    const prev = process.env.NEXT_PUBLIC_BACKEND_BASE_URL;
+    try {
+      process.env.NEXT_PUBLIC_BACKEND_BASE_URL = "   ";
+      assert.equal(getBackendBaseUrl(), "http://localhost:8000");
+    } finally {
+      if (prev === undefined) delete process.env.NEXT_PUBLIC_BACKEND_BASE_URL;
+      else process.env.NEXT_PUBLIC_BACKEND_BASE_URL = prev;
     }
   });
 });
