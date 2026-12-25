@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { snakeToCamelKeys } from "./transformers.ts";
+import { camelToSnake, camelToSnakeKeys, snakeToCamelKeys } from "./transformers.ts";
 import {
   API_USER_BY_ID_ROUTE,
   API_USER_ROLE_ROUTE,
@@ -100,6 +100,24 @@ describe("user API route builders & snakeToCamelKeys", () => {
     assert.deepEqual(
       snakeToCamelKeys({ email_verified: true, next_offset: 10, users: [{ created_at: "2026-01-01" }] }),
       { emailVerified: true, nextOffset: 10, users: [{ createdAt: "2026-01-01" }] },
+    );
+  });
+
+  it("recursively converts camelCase keys to snake_case", () => {
+    assert.equal(camelToSnake("emailVerified"), "email_verified");
+    assert.equal(camelToSnake("userID"), "user_id");
+    assert.equal(camelToSnake("already_snake"), "already_snake");
+    assert.deepEqual(
+      camelToSnakeKeys({
+        emailVerified: true,
+        pageSize: 20,
+        nestedItems: [{ createdAt: "2026-01-01", userId: "u-1" }],
+      }),
+      {
+        email_verified: true,
+        page_size: 20,
+        nested_items: [{ created_at: "2026-01-01", user_id: "u-1" }],
+      },
     );
   });
 });

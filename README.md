@@ -32,8 +32,7 @@ go-backend-template/
 │   ├── router/                       # Centralized Gin router and route group registration
 │   ├── security/                     # Provider-agnostic Principal, Authenticator, Authorizer, Gin AuthN/AuthZ middleware
 │   │   └── keycloak/                 # GoCloak + go-oidc + oauth2 + jwt + AES-GCM cookies + UMA AuthZ + User management proxy
-│   ├── uiconfig/                     # Dynamic role-based UI permission registry (/api/config)
-│   └── utils/                        # PostgreSQL timestamp & relative datetime utilities
+│   └── uiconfig/                     # Dynamic role-based UI permission registry (/api/config)
 ├── pkg/
 │   ├── database/                     # pgxpool lifecycle, UUID type registration, health check
 │   ├── schema/

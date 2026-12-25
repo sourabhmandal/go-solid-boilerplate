@@ -1,62 +1,26 @@
-# Frontend Agent & Extension Guide (AuthN / AuthZ Starter Shell)
+# Frontend Agent Rules
 
-## What This Frontend Is
+## AuthN / AuthZ
+- **No hardcoded role checks:** Never check `user?.role` to gate UI. Always use `<ConfigGuard componentKey="..." />` or `useUIConfig("...")` driven by backend `GET /api/config` (`internal/uiconfig/`).
+- **HttpOnly cookies only:** Never store JWTs, access tokens, or refresh tokens in `localStorage`, `sessionStorage`, or client state.
+- **Safe login redirects:** Always build Keycloak login URLs with `getKeycloakLoginUrl(returnToPath)` (`src/routes.ts`), preserving open-redirect validation and required `NEXT_PUBLIC_REALM_NAME` (`?realm=`).
+- **Single-flight 401 handling:** Route all browser API calls through `src/api/fetch.ts` (or `createApiQueryHook` / `createApiMutationHook` in `src/api/hoc.ts`) with `credentials: "include"`.
 
-This `frontend/` application is an **AuthN / AuthZ starter shell** paired with `go-backend-template`.
-It intentionally ships **minimal UI** and a **complete, migrated CampusBook authentication, authorization, and API layer** so you (humans and LLMs) can build domain features directly on top of working Keycloak authentication and backend-driven authorization without re-implementing auth plumbing.
+## API Key Casing & Types
+- **Zod-first type definitions:** Define all DTOs and shared domain types in `src/types/` using Zod schemas and derive TypeScript types via `z.infer<typeof ...>`.
+- Write all frontend DTOs, request payloads, and query params in `camelCase` only.
+- `src/api/fetch.ts` automatically converts outgoing request bodies (`camelToSnakeKeys`) and query param keys (`camelToSnake`) to `snake_case` for the Go backend, and converts incoming backend `snake_case` JSON responses to `camelCase` (`snakeToCamelKeys`).
+- Do not hand-write `snake_case` keys in frontend request payloads or manually convert keys at call sites.
 
-Do **not** treat the starter `/home` or `/users` UI as a finished product — extend or replace the home page content with your application's features while keeping the auth shell architecture intact.
+## Routing & UI
+- Place protected pages under `src/app/(protected)/` (automatically guarded by `src/middleware.ts`); register sidebar links in `NAV_MAIN_ITEMS` (`src/components/app-sidebar.tsx`) with a matching `KnownUIConfigKey` (`src/types/ui-config.types.ts`).
+- Place public pages outside `src/app/(protected)/` and add them to `PUBLIC_PAGE_ROUTES` in `src/routes.ts`.
+- **Never modify shadcn/ui components (`src/components/ui/`):** Keep installed shadcn primitives untouched; always customize via their exposed props (`className`, `variant`, `size`, `asChild`) or wrapper components in `src/components/`.
+- Use Tailwind theme tokens in `src/styles/global.css`; avoid unnecessary custom CSS overrides.
 
-## Built-In AuthN / AuthZ Architecture
-
-| Layer | File(s) | Responsibility |
-| --- | --- | --- |
-| Route registry & login URL | `src/routes.ts` | Public vs. protected routes (`PUBLIC_PAGE_ROUTES`), open-redirect-safe `getKeycloakLoginUrl`, and backend endpoint constants (`/api/auth/*`, `/api/config`, `/api/users/*`). |
-| Server-side auth gate | `src/middleware.ts` | Redirects signed-in users from `/` to `/home`; protects every non-public route; transparently refreshes expired sessions via `POST /api/auth/refresh` and forwards `Set-Cookie`; redirects unauthenticated requests to Keycloak login (or `/?error=...` if `NEXT_PUBLIC_REALM_NAME` is unset). |
-| Credentialed HTTP client | `src/api/fetch.ts` | Sends `credentials: "include"` on every request, converts backend `snake_case` JSON to `camelCase`, shows error toasts for non-401 failures, and performs a single-flight browser redirect to Keycloak login on HTTP 401. |
-| React Query hook factories | `src/api/hoc.ts` | `createApiQueryHook`, `createApiInfiniteQueryHook`, `createApiMutationHook` — standard builders for all new domain API modules. |
-| AuthN API & context | `src/api/auth.ts`, `src/hooks/auth/` | `AuthProvider` / `useAuth()` (`GET /api/auth/me` enabled on protected routes only), `useUpdateMe()` (`PUT /api/auth/me`), `authAPI.logout()` (`POST /api/auth/logout`). |
-| Dynamic AuthZ (`UIConfig`) | `src/api/config.ts`, `src/hooks/use-ui-config.tsx`, `src/components/config-guard.tsx` | Fetches `GET /api/config` once auth settles, normalizes snake/camel keys, fails closed to `{}`, and gates UI via `<ConfigGuard>` / `useUIConfig`. |
-| Keycloak UMA User API | `src/api/user.ts` | Full hooks for `GET /api/users`, `GET /api/users/:id`, `PUT /api/users/:id`, `PUT /api/users/:id/role`, and `DELETE /api/users/:id`. |
-| Minimal protected shell | `src/app/(protected)/`, `src/components/app-sidebar.tsx`, `src/components/account-settings-dialog.tsx` | App shell with `UIConfig`-driven sidebar, native `<dialog>` account settings modal, starter home page (`/home`), and minimal UMA users table (`/users`). |
-
-## Non-Negotiable AuthN / AuthZ Invariants
-
-1. **Zero hardcoded frontend role checks:** Never write `user?.role === "ADMIN"` to hide or show UI. Always evaluate backend-computed permissions via `<ConfigGuard componentKey="..." />` or `useUIConfig("...")`.
-2. **Stateless HttpOnly cookies only:** Never store JWTs, access tokens, or refresh tokens in `localStorage`, `sessionStorage`, or React state. Always send `credentials: "include"` via `src/api/fetch.ts`.
-3. **Preserve open-redirect protection:** Always build login URLs with `getKeycloakLoginUrl(returnToPath)` from `src/routes.ts`.
-4. **Preserve `NEXT_PUBLIC_REALM_NAME` checks:** `go-backend-template`'s `GET /api/auth/login` strictly requires `?realm=<realm>`. Never redirect to `/api/auth/login` without a configured realm.
-5. **Preserve single-flight 401 handling:** All browser API requests must flow through `src/api/fetch.ts` so concurrent 401 responses trigger at most one redirect.
-
-## How to Build Features on Top of This Shell
-
-### 1. Add a new protected page
-1. Create `src/app/(protected)/<feature>/page.tsx`.
-2. `src/middleware.ts` automatically protects it (no middleware changes needed) and `AuthProvider` automatically fetches `/api/auth/me`.
-3. If the page belongs in the sidebar, add an entry to `NAV_ITEMS` in `src/components/sidebar-nav.tsx` with its backend `configKey`.
-
-### 2. Add a new public page
-1. Create the page outside `src/app/(protected)/` (e.g., `src/app/about/page.tsx`).
-2. Add its route constant to `PUBLIC_PAGE_ROUTES` in `src/routes.ts` so both `src/middleware.ts` and `AuthProvider` treat it as public.
-
-### 3. Add a new authorization flag (`UIConfig` + UMA)
-1. Register the backend UI rule in Go (`internal/uiconfig/`) and guard the backend API route with `AuthMiddleware.RequirePermission("resource#action")` or `AuthMiddleware.RequireRole(...)` in `internal/router/router.go`.
-2. Add the snake_case flag name to `KnownUIConfigKey` in `src/types/ui-config.types.ts`.
-3. Wrap the frontend feature or control with `<ConfigGuard componentKey="your_new_flag">...</ConfigGuard>` (or check `const { isAllowed } = useUIConfig("your_new_flag")`).
-
-### 4. Add a new domain API module
-1. Define TypeScript DTOs/schemas in `src/types/<domain>.types.ts` and export them from `src/types/index.ts`.
-2. Add route constants in `src/routes.ts`.
-3. Create `src/api/<domain>.ts` using `createApiQueryHook`, `createApiInfiniteQueryHook`, and `createApiMutationHook` from `src/api/hoc.ts` so cookies, `snake_case` → `camelCase` conversion, error toasts, and 401 recovery work automatically.
-
-## Verification Commands
-
+## Verification
 ```bash
-cd frontend
-npm test            # Node built-in unit tests (routes, fetch/401, middleware)
-npx tsc --noEmit    # Strict TypeScript check
-npm run lint        # ESLint
-npm run build       # Production Next.js build
+cd frontend && npm test && npx tsc --noEmit && npm run lint && npm run build
 ```
 
 <!-- BEGIN:nextjs-agent-rules -->

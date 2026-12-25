@@ -1,13 +1,13 @@
 import {
   useQuery,
   useMutation,
-  useInfiniteQuery,
   useQueryClient,
   type UseQueryOptions,
   type UseMutationOptions,
   type QueryKey,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { z } from "zod";
 import {
   apiDelete,
   apiGet,
@@ -16,7 +16,8 @@ import {
   type QueryParamValue,
 } from "@/api/fetch";
 
-export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
+const httpMethodSchema = z.enum(["GET", "POST", "PUT", "DELETE"]);
+type HttpMethod = z.infer<typeof httpMethodSchema>;
 
 /**
  * Factory for creating typed React Query `useQuery` hooks backed by `apiGet`.
@@ -42,39 +43,6 @@ export function createApiQueryHook<TData, TParams = Record<string, QueryParamVal
             : ((params as Record<string | number, QueryParamValue>) ?? {});
         return await apiGet<TData>(computedUrl, headers, queryParams, { signal });
       },
-      ...options,
-    });
-  };
-}
-
-/**
- * Factory for creating offset-paginated React Query `useInfiniteQuery` hooks.
- */
-export function createApiInfiniteQueryHook<
-  TData,
-  TParams extends Record<string, QueryParamValue> = Record<string, QueryParamValue>,
->(
-  baseQueryKey: QueryKey,
-  url: string,
-  getOffsetParam: (lastPage: TData) => number | undefined,
-) {
-  return function useGeneratedInfiniteQuery(
-    params?: TParams,
-    options?: { enabled?: boolean },
-  ) {
-    const baseFilters = params ?? ({} as TParams);
-
-    return useInfiniteQuery({
-      queryKey: [...baseQueryKey, baseFilters],
-      queryFn: async ({ pageParam = 0, signal }: { pageParam?: number; signal: AbortSignal }) => {
-        const queryParams: Record<string | number, QueryParamValue> = {
-          ...baseFilters,
-          offset: pageParam,
-        };
-        return await apiGet<TData>(url, {}, queryParams, { signal });
-      },
-      initialPageParam: typeof baseFilters.offset === "number" ? baseFilters.offset : 0,
-      getNextPageParam: (lastPage: TData) => getOffsetParam(lastPage),
       ...options,
     });
   };

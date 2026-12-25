@@ -74,7 +74,7 @@ export function normalizeAuthMe(res: AuthMeResponse | null): UserInfo | null {
   };
 }
 
-export class AuthAPI {
+class AuthAPI {
   async me(showToast: boolean = false, signal?: AbortSignal): Promise<UserInfo | null> {
     try {
       const res = await apiGet<AuthMeResponse>(API_AUTH_ME_ROUTE, {}, {}, { signal });

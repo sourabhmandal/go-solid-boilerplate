@@ -1,24 +1,25 @@
+import { z } from "zod";
 import type { ErrorDetails } from "@/types";
 import { toast } from "sonner";
-import { snakeToCamelKeys } from "@/lib/transformers";
+import { camelToSnake, camelToSnakeKeys, snakeToCamelKeys } from "@/lib/transformers";
 import {
   getBackendBaseUrl,
   getKeycloakLoginUrl,
   LANDING_PAGE_ROUTE,
 } from "@/routes";
 
-export { snakeToCamelKeys } from "@/lib/transformers";
+export const queryParamValueSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.array(z.number()),
+  z.array(z.string()),
+  z.null(),
+  z.undefined(),
+]);
+export type QueryParamValue = z.infer<typeof queryParamValueSchema>;
 
-export type QueryParamValue =
-  | string
-  | number
-  | boolean
-  | Array<number>
-  | Array<string>
-  | null
-  | undefined;
-
-export function getApiUrl(url: string): URL {
+function getApiUrl(url: string): URL {
   if (url.startsWith("http://") || url.startsWith("https://")) {
     return new URL(url);
   }
@@ -43,7 +44,7 @@ async function parseJsonBody<T>(
   }
 }
 
-export function prepareHeaders(headers: Record<string, string> = {}): Record<string, string> {
+function prepareHeaders(headers: Record<string, string> = {}): Record<string, string> {
   const reqHeaders: Record<string, string> = { ...headers };
   if (reqHeaders["Content-Type"] == null) {
     reqHeaders["Content-Type"] = "application/json";
@@ -51,10 +52,14 @@ export function prepareHeaders(headers: Record<string, string> = {}): Record<str
   return reqHeaders;
 }
 
-function buildSearchParams(params: Record<string | number, QueryParamValue>): URLSearchParams {
+function buildSearchParams(
+  params: Record<string | number, QueryParamValue>,
+  options?: { skipKeyTransform?: boolean },
+): URLSearchParams {
   const qp = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
+  Object.entries(params).forEach(([rawKey, value]) => {
     if (value == null) return;
+    const key = options?.skipKeyTransform ? rawKey : camelToSnake(rawKey);
     if (Array.isArray(value)) {
       if (value.length > 0) {
         qp.append(key, value.join(","));
@@ -69,6 +74,17 @@ function buildSearchParams(params: Record<string | number, QueryParamValue>): UR
   return qp;
 }
 
+function serializeJsonBody(
+  body: unknown,
+  options?: { skipKeyTransform?: boolean },
+): string | undefined {
+  if (body === undefined) {
+    return undefined;
+  }
+  const payload = options?.skipKeyTransform ? body : camelToSnakeKeys(body);
+  return JSON.stringify(payload);
+}
+
 function extractErrorMessage(jsonResponse: ErrorDetails | null, status: number): string {
   return jsonResponse?.message ?? jsonResponse?.error ?? `Request failed with status ${status}`;
 }
@@ -81,7 +97,7 @@ export async function apiGet<T>(
   options?: { skipKeyTransform?: boolean },
 ): Promise<T> {
   const apiURL = getApiUrl(url);
-  const qp = buildSearchParams(params);
+  const qp = buildSearchParams(params, options);
   if (qp.size > 0) {
     apiURL.search = qp.toString();
   }
@@ -106,17 +122,18 @@ export async function apiPost<T>(
   body: unknown,
   headers: Record<string, string> = {},
   init?: RequestInit,
+  options?: { skipKeyTransform?: boolean },
 ): Promise<T> {
   const apiURL = getApiUrl(url);
   const res = await fetch(apiURL.toString(), {
     method: "POST",
     headers: prepareHeaders(headers),
     credentials: "include",
-    body: JSON.stringify(body),
+    body: serializeJsonBody(body, options),
     ...init,
   });
 
-  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res);
+  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res, options);
   if (!res.ok) {
     handleApiError(res.status, (jsonResponse ?? {}) as ErrorDetails, url);
     throw new Error(extractErrorMessage(jsonResponse as ErrorDetails | null, res.status));
@@ -129,17 +146,18 @@ export async function apiPut<T>(
   body: unknown,
   headers: Record<string, string> = {},
   init?: RequestInit,
+  options?: { skipKeyTransform?: boolean },
 ): Promise<T> {
   const apiURL = getApiUrl(url);
   const res = await fetch(apiURL.toString(), {
     method: "PUT",
     headers: prepareHeaders(headers),
     credentials: "include",
-    body: JSON.stringify(body),
+    body: serializeJsonBody(body, options),
     ...init,
   });
 
-  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res);
+  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res, options);
   if (!res.ok) {
     handleApiError(res.status, (jsonResponse ?? {}) as ErrorDetails, url);
     throw new Error(extractErrorMessage(jsonResponse as ErrorDetails | null, res.status));
@@ -152,9 +170,10 @@ export async function apiDelete<T>(
   headers: Record<string, string> = {},
   params: Record<string | number, QueryParamValue> = {},
   init?: RequestInit,
+  options?: { skipKeyTransform?: boolean },
 ): Promise<T> {
   const apiURL = getApiUrl(url);
-  const qp = buildSearchParams(params);
+  const qp = buildSearchParams(params, options);
   if (qp.size > 0) {
     apiURL.search = qp.toString();
   }
@@ -166,7 +185,7 @@ export async function apiDelete<T>(
     ...init,
   });
 
-  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res);
+  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res, options);
   if (!res.ok) {
     handleApiError(res.status, (jsonResponse ?? {}) as ErrorDetails, url);
     throw new Error(extractErrorMessage(jsonResponse as ErrorDetails | null, res.status));

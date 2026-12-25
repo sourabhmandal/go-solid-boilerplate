@@ -280,7 +280,9 @@ describe("User management API helpers", () => {
   });
 
   it("sends PUT /api/users/:id/role with { role } and DELETE /api/users/:id with credentials: include", async () => {
-    const { updateUserRoleApi, deleteUserApi } = await import("../api/user.ts");
+    const { apiPut, apiDelete } = await import("../api/fetch.ts");
+    const { API_USER_BY_ID_ROUTE, API_USER_ROLE_ROUTE } = await import("../routes.ts");
+    const { toUpdateUserRoleBody } = await import("../api/user.ts");
     const g = globalThis as Record<string, unknown>;
     const origFetch = g.fetch;
     const calls: Array<{ url: string; method?: string; body?: unknown; credentials?: RequestCredentials }> = [];
@@ -299,8 +301,8 @@ describe("User management API helpers", () => {
         );
       };
 
-      await updateUserRoleApi("u-1", "ADMIN");
-      await deleteUserApi("u-1");
+      await apiPut(API_USER_ROLE_ROUTE("u-1"), toUpdateUserRoleBody({ userId: "u-1", role: "ADMIN" }));
+      await apiDelete(API_USER_BY_ID_ROUTE("u-1"));
 
       assert.equal(calls.length, 2);
       assert.equal(new URL(calls[0].url).pathname, "/api/users/u-1/role");
@@ -311,6 +313,44 @@ describe("User management API helpers", () => {
       assert.equal(new URL(calls[1].url).pathname, "/api/users/u-1");
       assert.equal(calls[1].method, "DELETE");
       assert.equal(calls[1].credentials, "include");
+    } finally {
+      g.fetch = origFetch;
+    }
+  });
+
+  it("transforms camelCase request payloads and query params to snake_case across API helpers", async () => {
+    const { apiGet, apiPost, apiPut, apiDelete } = await import("../api/fetch.ts");
+    const g = globalThis as Record<string, unknown>;
+    const origFetch = g.fetch;
+    const calls: Array<{ url: string; method?: string; body?: unknown }> = [];
+
+    try {
+      g.fetch = async (url: string, init?: RequestInit) => {
+        calls.push({
+          url,
+          method: init?.method,
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+
+      await apiGet("/api/users", {}, { pageSize: 20, sortBy: "createdAt" });
+      await apiPost("/api/items", { firstName: "Ada", metaInfo: { phoneNumber: "123" } });
+      await apiPut("/api/items/1", { emailVerified: true, nestedList: [{ itemId: 7 }] });
+      await apiDelete("/api/items/1", {}, { hardDelete: true });
+
+      const getUrl = new URL(calls[0].url);
+      assert.equal(getUrl.searchParams.get("page_size"), "20");
+      assert.equal(getUrl.searchParams.get("sort_by"), "createdAt");
+
+      assert.deepEqual(calls[1].body, { first_name: "Ada", meta_info: { phone_number: "123" } });
+      assert.deepEqual(calls[2].body, { email_verified: true, nested_list: [{ item_id: 7 }] });
+
+      const delUrl = new URL(calls[3].url);
+      assert.equal(delUrl.searchParams.get("hard_delete"), "true");
     } finally {
       g.fetch = origFetch;
     }
