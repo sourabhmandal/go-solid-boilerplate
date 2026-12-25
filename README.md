@@ -113,3 +113,25 @@ Follow the `internal/<domain>/` convention:
 2. Add SQL queries in `pkg/schema/queries/<domain>.sql` and run `make sqlc`.
 3. Create `internal/<domain>/dto.go`, `service.go`, and `http.go`.
 4. Wire the service and handler in `cmd/main.go` and register routes in `internal/router/router.go` guarded by `AuthMiddleware.RequirePermission("resource#action")` or `AuthMiddleware.RequireRole("ADMIN")`.
+
+---
+
+## Frontend (AuthN/AuthZ Starter Shell)
+
+The `frontend/` directory contains a minimal Next.js 16 (App Router) starter shell pre-wired to every AuthN/AuthZ endpoint in this Go backend (`/api/auth/*`, `/api/config`, and `/api/users/*`):
+
+- **Server-side auth middleware** (`frontend/src/middleware.ts`) with transparent `POST /api/auth/refresh` cookie forwarding and open-redirect-safe Keycloak login redirects.
+- **Credentialed API & React Query layer** (`frontend/src/api/`) with single-flight 401 recovery and hooks for auth, UI config, and Keycloak UMA user management.
+- **Backend-driven UI authorization** (`UIConfigProvider`, `useUIConfig`, `<ConfigGuard>`) with zero hardcoded frontend role checks.
+
+### Running the Frontend
+
+```bash
+cd frontend
+cp .env.example .env.local   # Set NEXT_PUBLIC_REALM_NAME to match your Keycloak realm
+npm install
+npm run dev                  # Runs on http://localhost:3000
+npm test                     # Runs unit tests for routes, API 401 recovery, and middleware
+```
+
+See [frontend/AGENTS.md](frontend/AGENTS.md) for the shell architecture map and recipes for building new application features on top of this auth layer.
