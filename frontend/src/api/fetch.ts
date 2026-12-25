@@ -1,0 +1,220 @@
+import type { ErrorDetails } from "@/types";
+import { toast } from "sonner";
+import { snakeToCamelKeys } from "@/lib/transformers";
+import {
+  getBackendBaseUrl,
+  getKeycloakLoginUrl,
+  LANDING_PAGE_ROUTE,
+} from "@/routes";
+
+export { snakeToCamelKeys } from "@/lib/transformers";
+
+export type QueryParamValue =
+  | string
+  | number
+  | boolean
+  | Array<number>
+  | Array<string>
+  | null
+  | undefined;
+
+export function getApiUrl(url: string): URL {
+  if (url.startsWith("http://") || url.startsWith("https://")) {
+    return new URL(url);
+  }
+  const cleanPath = url.startsWith("/") ? url : `/${url}`;
+  return new URL(cleanPath, getBackendBaseUrl());
+}
+
+async function parseJsonBody<T>(res: Response): Promise<T | null> {
+  const text = await res.text();
+  if (!text) {
+    return null;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return snakeToCamelKeys<T>(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function prepareHeaders(headers: Record<string, string> = {}): Record<string, string> {
+  const reqHeaders: Record<string, string> = { ...headers };
+  if (reqHeaders["Content-Type"] == null) {
+    reqHeaders["Content-Type"] = "application/json";
+  }
+  return reqHeaders;
+}
+
+function buildSearchParams(params: Record<string | number, QueryParamValue>): URLSearchParams {
+  const qp = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value == null) return;
+    if (Array.isArray(value)) {
+      if (value.length > 0) {
+        qp.append(key, value.join(","));
+      }
+      return;
+    }
+    const strVal = String(value);
+    if (strVal.length > 0) {
+      qp.append(key, strVal);
+    }
+  });
+  return qp;
+}
+
+function extractErrorMessage(jsonResponse: ErrorDetails | null, status: number): string {
+  return jsonResponse?.message ?? jsonResponse?.error ?? `Request failed with status ${status}`;
+}
+
+export async function apiGet<T>(
+  url: string,
+  headers: Record<string, string> = {},
+  params: Record<string | number, QueryParamValue> = {},
+  init?: RequestInit,
+): Promise<T> {
+  const apiURL = getApiUrl(url);
+  const qp = buildSearchParams(params);
+  if (qp.size > 0) {
+    apiURL.search = qp.toString();
+  }
+
+  const res = await fetch(apiURL.toString(), {
+    method: "GET",
+    headers: prepareHeaders(headers),
+    credentials: "include",
+    ...init,
+  });
+
+  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res);
+  if (!res.ok) {
+    handleApiError(res.status, (jsonResponse ?? {}) as ErrorDetails, url);
+    throw new Error(extractErrorMessage(jsonResponse as ErrorDetails | null, res.status));
+  }
+  return jsonResponse as T;
+}
+
+export async function apiPost<T>(
+  url: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+  init?: RequestInit,
+): Promise<T> {
+  const apiURL = getApiUrl(url);
+  const res = await fetch(apiURL.toString(), {
+    method: "POST",
+    headers: prepareHeaders(headers),
+    credentials: "include",
+    body: JSON.stringify(body),
+    ...init,
+  });
+
+  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res);
+  if (!res.ok) {
+    handleApiError(res.status, (jsonResponse ?? {}) as ErrorDetails, url);
+    throw new Error(extractErrorMessage(jsonResponse as ErrorDetails | null, res.status));
+  }
+  return jsonResponse as T;
+}
+
+export async function apiPut<T>(
+  url: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+  init?: RequestInit,
+): Promise<T> {
+  const apiURL = getApiUrl(url);
+  const res = await fetch(apiURL.toString(), {
+    method: "PUT",
+    headers: prepareHeaders(headers),
+    credentials: "include",
+    body: JSON.stringify(body),
+    ...init,
+  });
+
+  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res);
+  if (!res.ok) {
+    handleApiError(res.status, (jsonResponse ?? {}) as ErrorDetails, url);
+    throw new Error(extractErrorMessage(jsonResponse as ErrorDetails | null, res.status));
+  }
+  return jsonResponse as T;
+}
+
+export async function apiDelete<T>(
+  url: string,
+  headers: Record<string, string> = {},
+  params: Record<string | number, QueryParamValue> = {},
+  init?: RequestInit,
+): Promise<T> {
+  const apiURL = getApiUrl(url);
+  const qp = buildSearchParams(params);
+  if (qp.size > 0) {
+    apiURL.search = qp.toString();
+  }
+
+  const res = await fetch(apiURL.toString(), {
+    method: "DELETE",
+    headers: prepareHeaders(headers),
+    credentials: "include",
+    ...init,
+  });
+
+  const jsonResponse = await parseJsonBody<T & ErrorDetails>(res);
+  if (!res.ok) {
+    handleApiError(res.status, (jsonResponse ?? {}) as ErrorDetails, url);
+    throw new Error(extractErrorMessage(jsonResponse as ErrorDetails | null, res.status));
+  }
+  return jsonResponse as T;
+}
+
+let isRedirectingToLogin = false;
+
+/**
+ * Resets the single-flight 401 redirect guard (intended for unit tests).
+ */
+export function resetRedirectStateForTests(): void {
+  isRedirectingToLogin = false;
+}
+
+/**
+ * Redirects the browser to Keycloak login once per page lifecycle, preserving
+ * the current relative path and query string. Falls back to /?error=... if
+ * NEXT_PUBLIC_REALM_NAME is unset.
+ */
+function redirectToKeycloakLogin(): void {
+  if (typeof window === "undefined" || isRedirectingToLogin) {
+    return;
+  }
+
+  isRedirectingToLogin = true;
+  const returnToPath = `${window.location.pathname ?? ""}${window.location.search ?? ""}`;
+  const loginUrl = getKeycloakLoginUrl(returnToPath);
+  if (loginUrl) {
+    window.location.replace(loginUrl);
+    return;
+  }
+
+  const fallbackParams = new URLSearchParams({
+    error: "Authentication realm (NEXT_PUBLIC_REALM_NAME) is not configured",
+  });
+  window.location.replace(`${LANDING_PAGE_ROUTE}?${fallbackParams.toString()}`);
+}
+
+/**
+ * Handles non-OK API responses: redirects once to Keycloak login on HTTP 401
+ * or displays an error toast for other status codes when a message is present.
+ */
+export function handleApiError(status: number, jsonResponse: ErrorDetails, _url?: string): void {
+  if (status === 401) {
+    redirectToKeycloakLogin();
+    return;
+  }
+
+  const message = jsonResponse?.message || jsonResponse?.error;
+  if (message && typeof window !== "undefined") {
+    toast.error(message, { position: "top-center", closeButton: true });
+  }
+}
