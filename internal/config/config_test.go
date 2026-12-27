@@ -196,3 +196,34 @@ func TestParseDBPoolConfig(t *testing.T) {
 		t.Fatalf("expected error when min > max")
 	}
 }
+
+func TestCookiePolicyForOrigin(t *testing.T) {
+	cfgCrossOriginSecure := &Config{
+		FrontendBaseURL: "https://portal.platform.com",
+		BackendBaseURL:  "https://api.platform.com",
+		CookieSecure:    true,
+	}
+
+	// Same parent domain (.platform.com) uses shared cookie domain + SameSite=Lax
+	domain, sameSite := cfgCrossOriginSecure.CookiePolicyForOrigin("https://tenant1.platform.com")
+	if domain != ".platform.com" || sameSite != http.SameSiteLaxMode {
+		t.Errorf("expected (.platform.com, SameSiteLaxMode), got (%q, %v)", domain, sameSite)
+	}
+
+	// Separate root domain (https://app-b.org -> https://api.platform.com) uses host-only Domain="" + SameSite=None when CookieSecure=true
+	domainSep, sameSiteSep := cfgCrossOriginSecure.CookiePolicyForOrigin("https://app-b.org")
+	if domainSep != "" || sameSiteSep != http.SameSiteNoneMode {
+		t.Errorf("expected (\"\", SameSiteNoneMode) for separate root domain, got (%q, %v)", domainSep, sameSiteSep)
+	}
+
+	// Localhost over HTTP (CookieSecure=false) keeps SameSite=Lax so browsers don't reject SameSite=None without Secure
+	cfgLocal := &Config{
+		FrontendBaseURL: "http://localhost:3000",
+		BackendBaseURL:  "http://127.0.0.1:8000",
+		CookieSecure:    false,
+	}
+	domainLocal, sameSiteLocal := cfgLocal.CookiePolicyForOrigin("http://localhost:3001")
+	if domainLocal != "" || sameSiteLocal != http.SameSiteLaxMode {
+		t.Errorf("expected (\"\", SameSiteLaxMode) for insecure localhost, got (%q, %v)", domainLocal, sameSiteLocal)
+	}
+}

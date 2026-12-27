@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -219,15 +220,30 @@ func LoadConfig(envOverride ...string) *Config {
 // CookieDomain computes the shared parent domain between FrontendBaseURL and BackendBaseURL
 // (returning empty string for localhost/127.0.0.1 so host-only cookies work locally).
 func (c *Config) CookieDomain() string {
-	frontURL, err1 := url.Parse(c.FrontendBaseURL)
-	backURL, err2 := url.Parse(c.BackendBaseURL)
+	if c == nil {
+		return ""
+	}
+	return c.CookieDomainForFrontend(c.FrontendBaseURL)
+}
+
+// CookieDomainForFrontend computes the shared parent domain between frontendURL and BackendBaseURL
+// (returning empty string when domains do not share a parent domain or either host is localhost/127.0.0.1).
+func (c *Config) CookieDomainForFrontend(frontendURL string) string {
+	if c == nil {
+		return ""
+	}
+	frontURL, err1 := url.Parse(strings.TrimSpace(frontendURL))
+	backURL, err2 := url.Parse(strings.TrimSpace(c.BackendBaseURL))
 	if err1 != nil || err2 != nil {
 		return ""
 	}
-	frontHost := frontURL.Hostname()
-	backHost := backURL.Hostname()
+	frontHost := strings.ToLower(frontURL.Hostname())
+	backHost := strings.ToLower(backURL.Hostname())
+	if frontHost == "" || backHost == "" {
+		return ""
+	}
 
-	if frontHost == "localhost" || backHost == "localhost" || frontHost == "127.0.0.1" || backHost == "127.0.0.1" {
+	if isLocalhostHost(frontHost) || isLocalhostHost(backHost) {
 		return ""
 	}
 
@@ -252,6 +268,42 @@ func (c *Config) CookieDomain() string {
 	}
 
 	return ""
+}
+
+// CookiePolicyForOrigin determines the cookie Domain and SameSite attributes for a caller's frontendOrigin.
+// When frontendOrigin and BackendBaseURL are separate root domains and CookieSecure is enabled,
+// host-only Domain="" and SameSite=None are returned so cross-origin credentialed API requests succeed.
+func (c *Config) CookiePolicyForOrigin(frontendOrigin string) (string, http.SameSite) {
+	if c == nil {
+		return "", http.SameSiteLaxMode
+	}
+	targetFrontend := strings.TrimSpace(frontendOrigin)
+	if targetFrontend == "" {
+		targetFrontend = strings.TrimSpace(c.FrontendBaseURL)
+	}
+	sharedDomain := c.CookieDomainForFrontend(targetFrontend)
+	if sharedDomain != "" {
+		return sharedDomain, http.SameSiteLaxMode
+	}
+
+	frontURL, err1 := url.Parse(targetFrontend)
+	backURL, err2 := url.Parse(strings.TrimSpace(c.BackendBaseURL))
+	if err1 == nil && err2 == nil {
+		frontHost := strings.ToLower(frontURL.Hostname())
+		backHost := strings.ToLower(backURL.Hostname())
+		if frontHost != "" && backHost != "" &&
+			frontHost != backHost &&
+			!(isLocalhostHost(frontHost) && isLocalhostHost(backHost)) &&
+			c.CookieSecure {
+			return "", http.SameSiteNoneMode
+		}
+	}
+
+	return "", http.SameSiteLaxMode
+}
+
+func isLocalhostHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // ParseDBPoolConfig parses and validates required DB_POOL_* environment settings without defaults.

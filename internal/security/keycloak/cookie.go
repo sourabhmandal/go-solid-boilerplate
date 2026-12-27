@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go-backend-template/internal/config"
+	"go-backend-template/internal/security"
 
 	"github.com/Nerzal/gocloak/v13"
 	"github.com/gin-gonic/gin"
@@ -28,13 +29,14 @@ var ErrInvalidState = errors.New("invalid authentication state")
 
 // AuthState holds OAuth2 + PKCE S256 parameters across the authorization redirect.
 type AuthState struct {
-	Nonce        string    `json:"n"`
-	CodeVerifier string    `json:"cv"`
-	ReturnTo     string    `json:"rt"`
-	RedirectURI  string    `json:"ru"`
-	IdpHint      string    `json:"idp,omitempty"`
-	Realm        string    `json:"rlm,omitempty"`
-	IssuedAt     time.Time `json:"iat"`
+	Nonce          string    `json:"n"`
+	CodeVerifier   string    `json:"cv"`
+	ReturnTo       string    `json:"rt"`
+	RedirectURI    string    `json:"ru"`
+	IdpHint        string    `json:"idp,omitempty"`
+	Realm          string    `json:"rlm,omitempty"`
+	FrontendOrigin string    `json:"fo,omitempty"`
+	IssuedAt       time.Time `json:"iat"`
 }
 
 // EncryptAESGCM encrypts plaintext using AES-256-GCM and encodes the result as URL-safe base64.
@@ -90,14 +92,31 @@ func DecryptAESGCM(encoded string, key [32]byte) (string, error) {
 	return string(plaintext), nil
 }
 
-func writeStateCookie(c *gin.Context, cfg *config.Config, value string) {
-	c.SetSameSite(http.SameSiteLaxMode)
+func resolveCookiePolicy(c *gin.Context, cfg *config.Config, frontendOriginOverride ...string) (string, http.SameSite) {
+	if cfg == nil {
+		return "", http.SameSiteLaxMode
+	}
+	var origin string
+	if len(frontendOriginOverride) > 0 {
+		origin = strings.TrimSpace(frontendOriginOverride[0])
+	}
+	if origin == "" && c != nil {
+		if ctxOrigin, ok := security.OriginFromContext(c); ok {
+			origin = ctxOrigin
+		}
+	}
+	return cfg.CookiePolicyForOrigin(origin)
+}
+
+func writeStateCookie(c *gin.Context, cfg *config.Config, value string, frontendOriginOverride ...string) {
+	domain, sameSite := resolveCookiePolicy(c, cfg, frontendOriginOverride...)
+	c.SetSameSite(sameSite)
 	c.SetCookie(
 		config.CookieAuthState,
 		value,
 		600,
 		"/",
-		cfg.CookieDomain(),
+		domain,
 		cfg.CookieSecure,
 		true,
 	)
@@ -105,7 +124,7 @@ func writeStateCookie(c *gin.Context, cfg *config.Config, value string) {
 
 // SetStateCookie sets or appends encryptedState to the temporary OAuth2/PKCE state cookie,
 // retaining up to maxPendingStates entries so concurrent logins across tabs do not clobber one another.
-func SetStateCookie(c *gin.Context, cfg *config.Config, encryptedState string) {
+func SetStateCookie(c *gin.Context, cfg *config.Config, encryptedState string, frontendOriginOverride ...string) {
 	states := make([]string, 0, maxPendingStates)
 	if existing, err := c.Cookie(config.CookieAuthState); err == nil && existing != "" {
 		for _, part := range strings.Split(existing, authStateSeparator) {
@@ -119,13 +138,13 @@ func SetStateCookie(c *gin.Context, cfg *config.Config, encryptedState string) {
 	}
 	states = append(states, encryptedState)
 
-	writeStateCookie(c, cfg, strings.Join(states, authStateSeparator))
+	writeStateCookie(c, cfg, strings.Join(states, authStateSeparator), frontendOriginOverride...)
 }
 
 // ConsumeStateCookie verifies stateParam against the kc_auth_state cookie using constant-time comparison.
 // When matched, only the matched entry is consumed (clearing the cookie if no other pending logins remain).
 // When unmatched, the cookie is left untouched so stale or forged callbacks cannot break an active login.
-func ConsumeStateCookie(c *gin.Context, cfg *config.Config, stateParam string) bool {
+func ConsumeStateCookie(c *gin.Context, cfg *config.Config, stateParam string, frontendOriginOverride ...string) bool {
 	if stateParam == "" {
 		return false
 	}
@@ -152,35 +171,39 @@ func ConsumeStateCookie(c *gin.Context, cfg *config.Config, stateParam string) b
 	}
 
 	if len(remaining) == 0 {
-		ClearStateCookie(c, cfg)
+		ClearStateCookie(c, cfg, frontendOriginOverride...)
 	} else {
-		writeStateCookie(c, cfg, strings.Join(remaining, authStateSeparator))
+		writeStateCookie(c, cfg, strings.Join(remaining, authStateSeparator), frontendOriginOverride...)
 	}
 	return true
 }
 
 // ClearStateCookie clears the temporary OAuth2/PKCE state cookie.
-func ClearStateCookie(c *gin.Context, cfg *config.Config) {
-	c.SetSameSite(http.SameSiteLaxMode)
+func ClearStateCookie(c *gin.Context, cfg *config.Config, frontendOriginOverride ...string) {
+	if c == nil || cfg == nil {
+		return
+	}
+	domain, sameSite := resolveCookiePolicy(c, cfg, frontendOriginOverride...)
+	c.SetSameSite(sameSite)
 	c.SetCookie(
 		config.CookieAuthState,
 		"",
 		-1,
 		"/",
-		cfg.CookieDomain(),
+		domain,
 		cfg.CookieSecure,
 		true,
 	)
 }
 
 // SetAuthCookies sets the 3 stateless HttpOnly authentication cookies (access_token, refresh_token, id_token)
-// on the configured parent domain with SameSite=Lax.
-func SetAuthCookies(c *gin.Context, cfg *config.Config, jwt *gocloak.JWT) {
+// using the cookie Domain and SameSite policy appropriate for the caller's frontend origin.
+func SetAuthCookies(c *gin.Context, cfg *config.Config, jwt *gocloak.JWT, frontendOriginOverride ...string) {
 	if c == nil || cfg == nil || jwt == nil {
 		return
 	}
 
-	cookieDomain := cfg.CookieDomain()
+	cookieDomain, sameSite := resolveCookiePolicy(c, cfg, frontendOriginOverride...)
 	secure := cfg.CookieSecure
 
 	accessMaxAge := 300
@@ -195,7 +218,7 @@ func SetAuthCookies(c *gin.Context, cfg *config.Config, jwt *gocloak.JWT) {
 		refreshMaxAge = jwt.ExpiresIn
 	}
 
-	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetSameSite(sameSite)
 
 	if jwt.AccessToken != "" {
 		c.SetCookie(config.CookieAccessToken, jwt.AccessToken, accessMaxAge, "/", cookieDomain, secure, true)
@@ -210,14 +233,14 @@ func SetAuthCookies(c *gin.Context, cfg *config.Config, jwt *gocloak.JWT) {
 
 // ClearAuthCookies expires the session authentication cookies (access_token, refresh_token, id_token) on the client.
 // It intentionally leaves kc_auth_state untouched so in-flight 401 responses cannot wipe an active OAuth2 login handshake.
-func ClearAuthCookies(c *gin.Context, cfg *config.Config) {
+func ClearAuthCookies(c *gin.Context, cfg *config.Config, frontendOriginOverride ...string) {
 	if c == nil || cfg == nil {
 		return
 	}
-	cookieDomain := cfg.CookieDomain()
+	cookieDomain, sameSite := resolveCookiePolicy(c, cfg, frontendOriginOverride...)
 	secure := cfg.CookieSecure
 
-	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetSameSite(sameSite)
 	for _, name := range []string{
 		config.CookieAccessToken,
 		config.CookieRefreshToken,

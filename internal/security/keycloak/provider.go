@@ -62,6 +62,14 @@ func WithKeySet(ks oidc.KeySet) Option {
 	}
 }
 
+// WithRealmResolver attaches a database-backed origin-to-realm resolver to Provider
+// so OAuth2 callback validation can verify the sealed FrontendOrigin mapping.
+func WithRealmResolver(resolver *security.RealmResolver) Option {
+	return func(p *Provider) {
+		p.realmResolver = resolver
+	}
+}
+
 // Provider encapsulates Keycloak OIDC/OAuth2 operations, JWKS token verification,
 // UMA authorization decisions, and GoCloak Admin API interactions.
 type Provider struct {
@@ -70,6 +78,7 @@ type Provider struct {
 	keySet          oidc.KeySet
 	verifier        *Verifier
 	serviceAccount  ServiceAccountProvider
+	realmResolver   *security.RealmResolver
 	permCache       sync.Map
 	permCacheWrites atomic.Int64
 	userMetaCache   sync.Map
@@ -120,17 +129,25 @@ func NewProvider(cfg *config.Config, opts ...Option) *Provider {
 }
 
 func (p *Provider) resolveRealmAndCredentials(ctx context.Context, tokens ...string) (string, config.ServiceAccountCredential, error) {
-	var targetRealm string
+	ctxRealm, err := resolveContextRealm(ctx)
+	if err != nil {
+		return "", config.ServiceAccountCredential{}, err
+	}
+
+	var tokenRealm string
 	for _, tok := range tokens {
 		if r := ExtractRealmFromRawJWT(tok); r != "" {
-			targetRealm = r
+			tokenRealm = r
 			break
 		}
 	}
+	if ctxRealm != "" && tokenRealm != "" && !strings.EqualFold(ctxRealm, tokenRealm) {
+		return "", config.ServiceAccountCredential{}, fmt.Errorf("%w: origin realm %q != token realm %q", ErrRealmMismatch, ctxRealm, tokenRealm)
+	}
+
+	targetRealm := ctxRealm
 	if targetRealm == "" {
-		if pr, ok := security.PrincipalFromContext(ctx); ok && strings.TrimSpace(pr.Realm) != "" {
-			targetRealm = strings.TrimSpace(pr.Realm)
-		}
+		targetRealm = tokenRealm
 	}
 	if targetRealm == "" {
 		return "", config.ServiceAccountCredential{}, fmt.Errorf("keycloak realm could not be resolved from token or request context")
@@ -427,6 +444,10 @@ func (p *Provider) RefreshFromCookie(c *gin.Context) (security.Principal, error)
 
 	newJWT, err = p.RefreshToken(refreshCtx, refreshToken)
 	if err != nil || newJWT == nil || strings.TrimSpace(newJWT.AccessToken) == "" {
+		if errors.Is(err, ErrRealmMismatch) {
+			flightErr = ErrRealmMismatch
+			return security.Principal{}, ErrRealmMismatch
+		}
 		flightErr = security.ErrUnauthenticated
 		clearOnFailure = isPermanentRefreshRejection(err)
 		if clearOnFailure {

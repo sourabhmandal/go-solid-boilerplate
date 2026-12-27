@@ -2,6 +2,7 @@ package keycloak
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"go-backend-template/internal/config"
+	"go-backend-template/internal/core"
 	"go-backend-template/internal/security"
 
 	"github.com/gin-gonic/gin"
@@ -61,37 +63,68 @@ func (h *handler) Login(c *gin.Context) {
 		idpHint = strings.TrimSpace(c.Query("alias"))
 	}
 
-	realm := strings.TrimSpace(c.Query("realm"))
-	if realm == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "realm query parameter is required"})
+	ctxRealm, hasCtxRealm := security.RealmFromContext(c.Request.Context())
+	queryRealm := strings.TrimSpace(c.Query("realm"))
+
+	if hasCtxRealm && queryRealm != "" && !strings.EqualFold(ctxRealm, queryRealm) {
+		core.RespondWithAppError(c, core.NewAppError(
+			"REALM_MISMATCH",
+			http.StatusForbidden,
+			"Requested realm does not match origin realm",
+		))
 		return
 	}
 
-	returnTo := sanitizeReturnTo(c.Query("redirect_uri"), h.cfg.FrontendBaseURL)
+	realm := ctxRealm
+	if realm == "" {
+		if h.provider != nil && h.provider.realmResolver != nil {
+			core.RespondWithAppError(c, core.NewAppError(
+				"ORIGIN_NOT_ALLOWED",
+				http.StatusForbidden,
+				"Origin is required to resolve authentication realm",
+			))
+			return
+		}
+		realm = queryRealm
+	}
+	if realm == "" {
+		core.RespondWithAppError(c, core.NewBadRequestError("realm query parameter is required"))
+		return
+	}
+
+	frontendBase := h.cfg.FrontendBaseURL
+	var resolvedFrontendOrigin string
+	if ctxOrigin, hasOrigin := security.OriginFromContext(c.Request.Context()); hasOrigin {
+		frontendBase = ctxOrigin
+		resolvedFrontendOrigin = ctxOrigin
+	}
+
+	returnTo := sanitizeReturnTo(c.Query("redirect_uri"), frontendBase)
 	redirectURI := h.cfg.KeycloakRedirectURI()
 	codeVerifier := oauth2.GenerateVerifier()
 
 	authState := AuthState{
-		Nonce:        uuid.NewString(),
-		CodeVerifier: codeVerifier,
-		ReturnTo:     returnTo,
-		RedirectURI:  redirectURI,
-		IdpHint:      idpHint,
-		Realm:        realm,
-		IssuedAt:     time.Now().UTC(),
+		Nonce:          uuid.NewString(),
+		CodeVerifier:   codeVerifier,
+		ReturnTo:       returnTo,
+		RedirectURI:    redirectURI,
+		IdpHint:        idpHint,
+		Realm:          realm,
+		FrontendOrigin: resolvedFrontendOrigin,
+		IssuedAt:       time.Now().UTC(),
 	}
 
 	stateBytes, err := json.Marshal(authState)
 	if err != nil {
 		slog.Error("failed to marshal auth state", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate authentication state"})
+		core.RespondWithAppError(c, core.NewInternalError("failed to generate authentication state"))
 		return
 	}
 
 	encryptedState, err := EncryptAESGCM(string(stateBytes), h.stateKey)
 	if err != nil {
 		slog.Error("failed to encrypt auth state", "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to encrypt authentication state"})
+		core.RespondWithAppError(c, core.NewInternalError("failed to encrypt authentication state"))
 		return
 	}
 
@@ -100,11 +133,11 @@ func (h *handler) Login(c *gin.Context) {
 	authURL, err := h.provider.AuthCodeURL(encryptedState, redirectURI, codeVerifier, idpHint, prompt, loginHint, realm)
 	if err != nil {
 		slog.Error("failed to build keycloak authorization URL", "realm", realm, "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		core.RespondWithAppError(c, core.NewBadRequestError(err.Error()))
 		return
 	}
 
-	SetStateCookie(c, h.cfg, encryptedState)
+	SetStateCookie(c, h.cfg, encryptedState, resolvedFrontendOrigin)
 
 	if strings.EqualFold(c.Query("format"), "json") {
 		c.JSON(http.StatusOK, gin.H{
@@ -151,12 +184,7 @@ func (h *handler) Callback(c *gin.Context) {
 	}
 
 	if code == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "authorization code is required"})
-		return
-	}
-
-	if !ConsumeStateCookie(c, h.cfg, stateParam) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid authentication state"})
+		core.RespondWithAppError(c, core.NewBadRequestError("authorization code is required"))
 		return
 	}
 
@@ -167,15 +195,19 @@ func (h *handler) Callback(c *gin.Context) {
 	decrypted, err := DecryptAESGCM(stateParam, h.stateKey)
 	if err != nil {
 		slog.Warn("failed to decrypt callback state parameter", "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid authentication state"})
+		core.RespondWithAppError(c, core.NewBadRequestError("invalid authentication state"))
 		return
 	}
 	if err := json.Unmarshal([]byte(decrypted), &authState); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "malformed authentication state"})
+		core.RespondWithAppError(c, core.NewBadRequestError("malformed authentication state"))
+		return
+	}
+	if !ConsumeStateCookie(c, h.cfg, stateParam, authState.FrontendOrigin) {
+		core.RespondWithAppError(c, core.NewBadRequestError("invalid authentication state"))
 		return
 	}
 	if !authState.IssuedAt.IsZero() && time.Since(authState.IssuedAt) > 15*time.Minute {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "authentication state expired"})
+		core.RespondWithAppError(c, core.NewBadRequestError("authentication state expired"))
 		return
 	}
 
@@ -192,14 +224,34 @@ func (h *handler) Callback(c *gin.Context) {
 		realm = config.ExtractRealmFromIssuer(c.Query("iss"))
 	}
 	if realm == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "keycloak realm is required"})
+		core.RespondWithAppError(c, core.NewBadRequestError("keycloak realm is required"))
 		return
+	}
+
+	frontendBase := h.cfg.FrontendBaseURL
+	if strings.TrimSpace(authState.FrontendOrigin) != "" {
+		frontendBase = strings.TrimSpace(authState.FrontendOrigin)
+		if h.provider != nil && h.provider.realmResolver != nil {
+			_, mappedRealm, ok, resErr := h.provider.realmResolver.ResolveOrigin(c.Request.Context(), frontendBase)
+			if resErr != nil {
+				core.RespondWithAppError(c, core.NewServiceUnavailableError("Realm resolution temporarily unavailable", resErr.Error()))
+				return
+			}
+			if !ok || !strings.EqualFold(mappedRealm, realm) {
+				core.RespondWithAppError(c, core.NewAppError(
+					"ORIGIN_NOT_ALLOWED",
+					http.StatusForbidden,
+					"Origin is no longer mapped to the authentication realm",
+				))
+				return
+			}
+		}
 	}
 
 	jwt, err := h.provider.ExchangeAuthorizationCode(c.Request.Context(), code, redirectURI, authState.CodeVerifier, realm)
 	if err != nil {
 		slog.Error("keycloak code exchange failed", "error", err)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "failed to exchange authorization code", "detail": err.Error()})
+		core.RespondWithAppError(c, core.NewUnauthorizedError("failed to exchange authorization code", err.Error()))
 		return
 	}
 
@@ -210,13 +262,21 @@ func (h *handler) Callback(c *gin.Context) {
 		if err != nil {
 			detail = err.Error()
 		}
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "failed to verify token", "detail": detail})
+		core.RespondWithAppError(c, core.NewUnauthorizedError("failed to verify token", detail))
+		return
+	}
+	if principal.Realm != "" && !strings.EqualFold(principal.Realm, realm) {
+		core.RespondWithAppError(c, core.NewAppError(
+			"REALM_MISMATCH",
+			http.StatusForbidden,
+			"Exchanged token realm does not match login realm",
+		))
 		return
 	}
 
-	SetAuthCookies(c, h.cfg, jwt)
+	SetAuthCookies(c, h.cfg, jwt, authState.FrontendOrigin)
 
-	returnTo := sanitizeReturnTo(authState.ReturnTo, h.cfg.FrontendBaseURL)
+	returnTo := sanitizeReturnTo(authState.ReturnTo, frontendBase)
 
 	var expiresAt time.Time
 	if jwt.ExpiresIn > 0 {
@@ -250,6 +310,14 @@ func (h *handler) Logout(c *gin.Context) {
 
 	if refreshToken != "" {
 		if err := h.provider.Logout(c.Request.Context(), refreshToken); err != nil {
+			if errors.Is(err, ErrRealmMismatch) {
+				core.RespondWithAppError(c, core.NewAppError(
+					"REALM_MISMATCH",
+					http.StatusForbidden,
+					"Session token realm does not match origin realm",
+				))
+				return
+			}
 			slog.Warn("keycloak backend logout notice", "error", err)
 		}
 	}
@@ -263,7 +331,11 @@ func (h *handler) Logout(c *gin.Context) {
 		return
 	}
 
-	c.Redirect(http.StatusFound, h.cfg.FrontendBaseURL)
+	redirectTarget := h.cfg.FrontendBaseURL
+	if ctxOrigin, ok := security.OriginFromContext(c.Request.Context()); ok {
+		redirectTarget = ctxOrigin
+	}
+	c.Redirect(http.StatusFound, redirectTarget)
 }
 
 // GetMe proxies to Keycloak to return the authenticated user's live profile and session claims.
@@ -409,18 +481,26 @@ func (h *handler) RefreshToken(c *gin.Context) {
 	}
 
 	if refreshToken == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "no refresh token available"})
+		core.RespondWithAppError(c, core.NewBadRequestError("no refresh token available"))
 		return
 	}
 
 	newJWT, err := h.provider.RefreshToken(c.Request.Context(), refreshToken)
 	if err != nil || newJWT == nil || strings.TrimSpace(newJWT.AccessToken) == "" {
+		if errors.Is(err, ErrRealmMismatch) {
+			core.RespondWithAppError(c, core.NewAppError(
+				"REALM_MISMATCH",
+				http.StatusForbidden,
+				"Refresh token realm does not match origin realm",
+			))
+			return
+		}
 		slog.Error("failed to refresh tokens with keycloak", "error", err)
 		if isPermanentRefreshRejection(err) {
 			h.provider.InvalidateRefreshCache(refreshToken)
 			ClearAuthCookies(c, h.cfg)
 		}
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "failed to refresh token"})
+		core.RespondWithAppError(c, core.NewUnauthorizedError("failed to refresh token"))
 		return
 	}
 
@@ -428,10 +508,19 @@ func (h *handler) RefreshToken(c *gin.Context) {
 		newJWT.RefreshToken = refreshToken
 	}
 
-	if _, _, err := h.provider.VerifyTokenBundle(c.Request.Context(), newJWT); err != nil {
+	refreshedPrincipal, _, err := h.provider.VerifyTokenBundle(c.Request.Context(), newJWT)
+	if err != nil {
 		h.provider.InvalidateRefreshCache(refreshToken)
 		ClearAuthCookies(c, h.cfg)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "failed to verify refreshed token"})
+		core.RespondWithAppError(c, core.NewUnauthorizedError("failed to verify refreshed token"))
+		return
+	}
+	if ctxRealm, hasCtxRealm := security.RealmFromContext(c.Request.Context()); hasCtxRealm && refreshedPrincipal.Realm != "" && !strings.EqualFold(ctxRealm, refreshedPrincipal.Realm) {
+		core.RespondWithAppError(c, core.NewAppError(
+			"REALM_MISMATCH",
+			http.StatusForbidden,
+			"Refreshed token realm does not match origin realm",
+		))
 		return
 	}
 

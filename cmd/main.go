@@ -112,9 +112,10 @@ func main() {
 	defer dbInst.Close()
 
 	// sqlc type-safe query repository (inject into your domain services)
-	_ = repository.New(pool)
+	queries := repository.New(pool)
 
-	keycloakProvider := keycloak.NewProvider(cfg)
+	realmResolver := security.NewRealmResolver(queries, cfg, 60*time.Second)
+	keycloakProvider := keycloak.NewProvider(cfg, keycloak.WithRealmResolver(realmResolver))
 	authHandler := keycloak.NewHandler(cfg, keycloakProvider)
 	authMiddleware := security.NewMiddleware(keycloakProvider, keycloakProvider)
 
@@ -124,6 +125,7 @@ func main() {
 
 	engine := router.New(router.Dependencies{
 		Config:         cfg,
+		RealmResolver:  realmResolver,
 		AuthMiddleware: authMiddleware,
 		AuthHandler:    authHandler,
 		ConfigHandler:  configHandler,

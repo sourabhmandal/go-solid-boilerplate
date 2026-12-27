@@ -110,6 +110,14 @@ func (m *Middleware) RequireAuth() gin.HandlerFunc {
 				})
 				return
 			}
+			if isRealmMismatchError(err) {
+				core.RespondWithAppError(c, core.NewAppError(
+					"REALM_MISMATCH",
+					http.StatusForbidden,
+					"Authenticated token realm does not match origin realm",
+				))
+				return
+			}
 			unauthorized(c)
 			return
 		}
@@ -134,7 +142,17 @@ func (m *Middleware) RequireAuth() gin.HandlerFunc {
 func (m *Middleware) CheckAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if m != nil && m.Authenticator != nil {
-			if principal, err := m.authenticateGin(c); err == nil && principal.IsAuthenticated() {
+			principal, err := m.authenticateGin(c)
+			if err != nil {
+				if isRealmMismatchError(err) {
+					core.RespondWithAppError(c, core.NewAppError(
+						"REALM_MISMATCH",
+						http.StatusForbidden,
+						"Authenticated token realm does not match origin realm",
+					))
+					return
+				}
+			} else if principal.IsAuthenticated() {
 				if !enforceOriginRealmMatch(c, principal) {
 					return
 				}
@@ -143,6 +161,10 @@ func (m *Middleware) CheckAuth() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+func isRealmMismatchError(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "realm mismatch")
 }
 
 func enforceOriginRealmMatch(c *gin.Context, principal Principal) bool {

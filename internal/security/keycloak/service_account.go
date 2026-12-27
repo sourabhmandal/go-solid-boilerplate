@@ -2,6 +2,7 @@ package keycloak
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/Nerzal/gocloak/v13"
 )
+
+// ErrRealmMismatch indicates that a request's origin-resolved realm conflicts with the token or principal realm.
+var ErrRealmMismatch = errors.New("keycloak realm mismatch between origin and token")
 
 // ServiceAccountProvider manages Keycloak Service Account authentication (OAuth2 Client Credentials Grant)
 // per realm using credentials from KEYCLOAK_SERVICE_ACCOUNTS or service-accounts.json.
@@ -50,12 +54,30 @@ func (m *serviceAccountManager) Client() *gocloak.GoCloak {
 	return m.client
 }
 
-// Realm resolves the target realm from the authenticated Principal in context (extracted from JWT iss).
+// Realm resolves the target realm from the origin-resolved request context first,
+// falling back to the authenticated Principal's realm (extracted from JWT iss) for non-browser clients.
+// If both are present and disagree, empty string is returned to prevent cross-realm privilege escalation.
 func (m *serviceAccountManager) Realm(ctx context.Context) string {
-	if p, ok := security.PrincipalFromContext(ctx); ok && strings.TrimSpace(p.Realm) != "" {
-		return strings.TrimSpace(p.Realm)
+	realm, err := resolveContextRealm(ctx)
+	if err != nil {
+		return ""
 	}
-	return ""
+	return realm
+}
+
+func resolveContextRealm(ctx context.Context) (string, error) {
+	ctxRealm, hasCtxRealm := security.RealmFromContext(ctx)
+	var principalRealm string
+	if p, ok := security.PrincipalFromContext(ctx); ok && strings.TrimSpace(p.Realm) != "" {
+		principalRealm = strings.TrimSpace(p.Realm)
+	}
+	if hasCtxRealm && principalRealm != "" && !strings.EqualFold(ctxRealm, principalRealm) {
+		return "", fmt.Errorf("%w: origin realm %q != token realm %q", ErrRealmMismatch, ctxRealm, principalRealm)
+	}
+	if hasCtxRealm {
+		return ctxRealm, nil
+	}
+	return principalRealm, nil
 }
 
 // GetServiceAccountToken returns a valid Keycloak service account access token for the resolved realm,
@@ -65,12 +87,20 @@ func (m *serviceAccountManager) GetServiceAccountToken(ctx context.Context, real
 		return "", fmt.Errorf("keycloak configuration is not initialized")
 	}
 
+	ctxRealm, realmErr := resolveContextRealm(ctx)
+	if realmErr != nil {
+		return "", realmErr
+	}
+
 	var targetRealm string
 	if len(realmOverride) > 0 {
 		targetRealm = strings.TrimSpace(realmOverride[0])
 	}
+	if targetRealm != "" && ctxRealm != "" && !strings.EqualFold(targetRealm, ctxRealm) {
+		return "", fmt.Errorf("%w: requested realm %q != context realm %q", ErrRealmMismatch, targetRealm, ctxRealm)
+	}
 	if targetRealm == "" {
-		targetRealm = m.Realm(ctx)
+		targetRealm = ctxRealm
 	}
 	if targetRealm == "" {
 		return "", fmt.Errorf("keycloak realm could not be resolved from request context")
