@@ -66,8 +66,14 @@ func NewGoneError(message string, details ...string) *AppError {
 	return NewAppError("GONE", http.StatusGone, message, details...)
 }
 
+// NewInternalError creates a 500 Internal Server Error AppError.
 func NewInternalError(message string, details ...string) *AppError {
 	return NewAppError("INTERNAL_SERVER_ERROR", http.StatusInternalServerError, message, details...)
+}
+
+// NewServiceUnavailableError creates a 503 Service Unavailable AppError.
+func NewServiceUnavailableError(message string, details ...string) *AppError {
+	return NewAppError("SERVICE_UNAVAILABLE", http.StatusServiceUnavailable, message, details...)
 }
 
 // LogError handles centralized logging of application and HTTP errors with request context.

@@ -5,19 +5,13 @@
 package repository
 
 import (
-	"encoding/json"
-
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type AuditLog struct {
-	ID           uuid.UUID          `db:"id" json:"id"`
-	ActorID      string             `db:"actor_id" json:"actor_id"`
-	ActorEmail   *string            `db:"actor_email" json:"actor_email"`
-	Action       string             `db:"action" json:"action"`
-	ResourceType string             `db:"resource_type" json:"resource_type"`
-	ResourceID   *string            `db:"resource_id" json:"resource_id"`
-	Metadata     json.RawMessage    `db:"metadata" json:"metadata"`
-	CreatedAt    pgtype.Timestamptz `db:"created_at" json:"created_at"`
+type RealmOrigin struct {
+	Origin    string             `db:"origin" json:"origin"`
+	Realm     string             `db:"realm" json:"realm"`
+	IsActive  bool               `db:"is_active" json:"is_active"`
+	CreatedAt pgtype.Timestamptz `db:"created_at" json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `db:"updated_at" json:"updated_at"`
 }

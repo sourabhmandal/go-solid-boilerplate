@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"log"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+	"golang.org/x/net/publicsuffix"
 )
 
 // DBPoolConfig holds validated PostgreSQL connection pool limits.
@@ -219,20 +222,43 @@ func LoadConfig(envOverride ...string) *Config {
 // CookieDomain computes the shared parent domain between FrontendBaseURL and BackendBaseURL
 // (returning empty string for localhost/127.0.0.1 so host-only cookies work locally).
 func (c *Config) CookieDomain() string {
-	frontURL, err1 := url.Parse(c.FrontendBaseURL)
-	backURL, err2 := url.Parse(c.BackendBaseURL)
+	if c == nil {
+		return ""
+	}
+	return c.CookieDomainForFrontend(c.FrontendBaseURL)
+}
+
+// CookieDomainForFrontend computes the shared parent domain between frontendURL and BackendBaseURL
+// (returning empty string when domains do not share a registrable eTLD+1 parent domain or either host is localhost/IP).
+func (c *Config) CookieDomainForFrontend(frontendURL string) string {
+	if c == nil {
+		return ""
+	}
+	frontURL, err1 := url.Parse(strings.TrimSpace(frontendURL))
+	backURL, err2 := url.Parse(strings.TrimSpace(c.BackendBaseURL))
 	if err1 != nil || err2 != nil {
 		return ""
 	}
-	frontHost := frontURL.Hostname()
-	backHost := backURL.Hostname()
+	frontHost := strings.TrimSuffix(strings.ToLower(frontURL.Hostname()), ".")
+	backHost := strings.TrimSuffix(strings.ToLower(backURL.Hostname()), ".")
+	if frontHost == "" || backHost == "" {
+		return ""
+	}
 
-	if frontHost == "localhost" || backHost == "localhost" || frontHost == "127.0.0.1" || backHost == "127.0.0.1" {
+	if isLocalhostHost(frontHost) || isLocalhostHost(backHost) ||
+		net.ParseIP(frontHost) != nil || net.ParseIP(backHost) != nil {
+		return ""
+	}
+
+	frontETLD1, errFront := publicsuffix.EffectiveTLDPlusOne(frontHost)
+	backETLD1, errBack := publicsuffix.EffectiveTLDPlusOne(backHost)
+	if errFront != nil || errBack != nil || frontETLD1 == "" || !strings.EqualFold(frontETLD1, backETLD1) {
 		return ""
 	}
 
 	frontParts := strings.Split(frontHost, ".")
 	backParts := strings.Split(backHost, ".")
+	etldParts := strings.Split(frontETLD1, ".")
 
 	i := len(frontParts) - 1
 	j := len(backParts) - 1
@@ -247,11 +273,47 @@ func (c *Config) CookieDomain() string {
 		j--
 	}
 
-	if len(commonParts) >= 2 {
+	if len(commonParts) >= len(etldParts) {
 		return "." + strings.Join(commonParts, ".")
 	}
 
 	return ""
+}
+
+// CookiePolicyForOrigin determines the cookie Domain and SameSite attributes for a caller's frontendOrigin.
+// When frontendOrigin and BackendBaseURL are separate root domains and CookieSecure is enabled,
+// host-only Domain="" and SameSite=None are returned so cross-origin credentialed API requests succeed.
+func (c *Config) CookiePolicyForOrigin(frontendOrigin string) (string, http.SameSite) {
+	if c == nil {
+		return "", http.SameSiteLaxMode
+	}
+	targetFrontend := strings.TrimSpace(frontendOrigin)
+	if targetFrontend == "" {
+		targetFrontend = strings.TrimSpace(c.FrontendBaseURL)
+	}
+	sharedDomain := c.CookieDomainForFrontend(targetFrontend)
+	if sharedDomain != "" {
+		return sharedDomain, http.SameSiteLaxMode
+	}
+
+	frontURL, err1 := url.Parse(targetFrontend)
+	backURL, err2 := url.Parse(strings.TrimSpace(c.BackendBaseURL))
+	if err1 == nil && err2 == nil {
+		frontHost := strings.ToLower(frontURL.Hostname())
+		backHost := strings.ToLower(backURL.Hostname())
+		if frontHost != "" && backHost != "" &&
+			frontHost != backHost &&
+			!(isLocalhostHost(frontHost) && isLocalhostHost(backHost)) &&
+			c.CookieSecure {
+			return "", http.SameSiteNoneMode
+		}
+	}
+
+	return "", http.SameSiteLaxMode
+}
+
+func isLocalhostHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // ParseDBPoolConfig parses and validates required DB_POOL_* environment settings without defaults.

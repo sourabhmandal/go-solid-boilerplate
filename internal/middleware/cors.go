@@ -9,8 +9,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// CORSMiddleware configures Cross-Origin Resource Sharing with strict per-environment origin allowlists.
-func CORSMiddleware(cfg *config.Config) gin.HandlerFunc {
+// CORSMiddleware configures Cross-Origin Resource Sharing with strict per-environment origin allowlists
+// and optional dynamic origin validation (such as active origins in realm_origins).
+func CORSMiddleware(cfg *config.Config, dynamicOriginAllowed ...func(origin string) bool) gin.HandlerFunc {
 	corsConfig := cors.DefaultConfig()
 
 	seen := make(map[string]struct{})
@@ -20,8 +21,9 @@ func CORSMiddleware(cfg *config.Config) gin.HandlerFunc {
 		if trimmed == "" {
 			return
 		}
-		if _, exists := seen[trimmed]; !exists {
-			seen[trimmed] = struct{}{}
+		lower := strings.ToLower(trimmed)
+		if _, exists := seen[lower]; !exists {
+			seen[lower] = struct{}{}
 			allowedOrigins = append(allowedOrigins, trimmed)
 		}
 	}
@@ -36,7 +38,25 @@ func CORSMiddleware(cfg *config.Config) gin.HandlerFunc {
 		}
 	}
 
-	corsConfig.AllowOrigins = allowedOrigins
+	var dynamicFn func(origin string) bool
+	if len(dynamicOriginAllowed) > 0 {
+		dynamicFn = dynamicOriginAllowed[0]
+	}
+
+	if dynamicFn != nil {
+		corsConfig.AllowOriginFunc = func(origin string) bool {
+			normalized := strings.ToLower(strings.TrimRight(strings.TrimSpace(origin), "/"))
+			if normalized == "" {
+				return false
+			}
+			if _, ok := seen[normalized]; ok {
+				return true
+			}
+			return dynamicFn(origin)
+		}
+	} else {
+		corsConfig.AllowOrigins = allowedOrigins
+	}
 	corsConfig.AllowCredentials = true
 	corsConfig.AllowHeaders = []string{
 		"Content-Type",

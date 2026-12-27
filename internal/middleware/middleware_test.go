@@ -109,3 +109,38 @@ func TestCORSMiddleware_RestrictsOrigins(t *testing.T) {
 		t.Errorf("expected prod CORS to allow extra configured origin, got %q", got)
 	}
 }
+
+func TestCORSMiddleware_AllowsDynamicMappedRealmOrigins(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	dynamicAllowed := map[string]bool{
+		"https://tenant-a.app.io": true,
+		"https://tenant-b.org":    true,
+	}
+
+	r := gin.New()
+	r.Use(CORSMiddleware(&config.Config{
+		Environment: "prod",
+	}, func(origin string) bool {
+		return dynamicAllowed[origin]
+	}))
+	r.GET("/api/config", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	for _, allowed := range []string{"https://tenant-a.app.io", "https://tenant-b.org"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+		req.Header.Set("Origin", allowed)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != allowed {
+			t.Errorf("expected dynamic CORS to allow %s, got %q", allowed, got)
+		}
+	}
+
+	reqDenied := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	reqDenied.Header.Set("Origin", "https://unmapped.attacker.com")
+	wDenied := httptest.NewRecorder()
+	r.ServeHTTP(wDenied, reqDenied)
+	if got := wDenied.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Errorf("expected dynamic CORS to reject unmapped origin, got %q", got)
+	}
+}

@@ -196,3 +196,66 @@ func TestParseDBPoolConfig(t *testing.T) {
 		t.Fatalf("expected error when min > max")
 	}
 }
+
+func TestCookiePolicyForOrigin(t *testing.T) {
+	cfgCrossOriginSecure := &Config{
+		FrontendBaseURL: "https://portal.platform.com",
+		BackendBaseURL:  "https://api.platform.com",
+		CookieSecure:    true,
+	}
+
+	// Same parent domain (.platform.com) uses shared cookie domain + SameSite=Lax
+	domain, sameSite := cfgCrossOriginSecure.CookiePolicyForOrigin("https://tenant1.platform.com")
+	if domain != ".platform.com" || sameSite != http.SameSiteLaxMode {
+		t.Errorf("expected (.platform.com, SameSiteLaxMode), got (%q, %v)", domain, sameSite)
+	}
+
+	// Separate root domain (https://app-b.org -> https://api.platform.com) uses host-only Domain="" + SameSite=None when CookieSecure=true
+	domainSep, sameSiteSep := cfgCrossOriginSecure.CookiePolicyForOrigin("https://app-b.org")
+	if domainSep != "" || sameSiteSep != http.SameSiteNoneMode {
+		t.Errorf("expected (\"\", SameSiteNoneMode) for separate root domain, got (%q, %v)", domainSep, sameSiteSep)
+	}
+
+	// Localhost over HTTP (CookieSecure=false) keeps SameSite=Lax so browsers don't reject SameSite=None without Secure
+	cfgLocal := &Config{
+		FrontendBaseURL: "http://localhost:3000",
+		BackendBaseURL:  "http://127.0.0.1:8000",
+		CookieSecure:    false,
+	}
+	domainLocal, sameSiteLocal := cfgLocal.CookiePolicyForOrigin("http://localhost:3001")
+	if domainLocal != "" || sameSiteLocal != http.SameSiteLaxMode {
+		t.Errorf("expected (\"\", SameSiteLaxMode) for insecure localhost, got (%q, %v)", domainLocal, sameSiteLocal)
+	}
+
+	// Multi-label public suffix (.co.uk, .vercel.app) must NOT return ".co.uk" or ".vercel.app" as a shared cookie domain
+	cfgPublicSuffix := &Config{
+		FrontendBaseURL: "https://app1.co.uk",
+		BackendBaseURL:  "https://api.co.uk",
+		CookieSecure:    true,
+	}
+	domainUK, sameSiteUK := cfgPublicSuffix.CookiePolicyForOrigin("https://app1.co.uk")
+	if domainUK != "" || sameSiteUK != http.SameSiteNoneMode {
+		t.Errorf("expected (\"\", SameSiteNoneMode) for separate .co.uk eTLD+1 roots, got (%q, %v)", domainUK, sameSiteUK)
+	}
+
+	// Subdomains under the same multi-label registrable domain (.example.co.uk) share ".example.co.uk"
+	cfgSharedUK := &Config{
+		FrontendBaseURL: "https://app.example.co.uk",
+		BackendBaseURL:  "https://api.example.co.uk",
+		CookieSecure:    true,
+	}
+	domainSharedUK, sameSiteSharedUK := cfgSharedUK.CookiePolicyForOrigin("https://app.example.co.uk")
+	if domainSharedUK != ".example.co.uk" || sameSiteSharedUK != http.SameSiteLaxMode {
+		t.Errorf("expected (\".example.co.uk\", SameSiteLaxMode), got (%q, %v)", domainSharedUK, sameSiteSharedUK)
+	}
+
+	// IPv4 literals must never produce a leading-dot cookie domain
+	cfgIP := &Config{
+		FrontendBaseURL: "http://192.168.1.10:3000",
+		BackendBaseURL:  "http://192.168.1.10:8000",
+		CookieSecure:    false,
+	}
+	if gotDomain := cfgIP.CookieDomain(); gotDomain != "" {
+		t.Errorf("expected empty CookieDomain for IPv4 literal, got %q", gotDomain)
+	}
+}

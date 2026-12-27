@@ -110,12 +110,24 @@ func (m *Middleware) RequireAuth() gin.HandlerFunc {
 				})
 				return
 			}
+			if errors.Is(err, ErrRealmMismatch) {
+				core.RespondWithAppError(c, core.NewAppError(
+					"REALM_MISMATCH",
+					http.StatusForbidden,
+					"Authenticated token realm does not match origin realm",
+				))
+				return
+			}
 			unauthorized(c)
 			return
 		}
 
 		if !principal.IsAuthenticated() {
 			unauthorized(c)
+			return
+		}
+
+		if !enforceOriginRealmMatch(c, principal) {
 			return
 		}
 
@@ -126,15 +138,46 @@ func (m *Middleware) RequireAuth() gin.HandlerFunc {
 
 // CheckAuth attempts to authenticate the caller if credentials are present,
 // injecting the Principal into the request context without aborting unauthenticated requests.
+// If an authenticated token belongs to a different realm than the origin-resolved realm, it rejects with 403 REALM_MISMATCH.
 func (m *Middleware) CheckAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if m != nil && m.Authenticator != nil {
-			if principal, err := m.authenticateGin(c); err == nil && principal.IsAuthenticated() {
+			principal, err := m.authenticateGin(c)
+			if err != nil {
+				if errors.Is(err, ErrRealmMismatch) {
+					core.RespondWithAppError(c, core.NewAppError(
+						"REALM_MISMATCH",
+						http.StatusForbidden,
+						"Authenticated token realm does not match origin realm",
+					))
+					return
+				}
+			} else if principal.IsAuthenticated() {
+				if !enforceOriginRealmMatch(c, principal) {
+					return
+				}
 				SetPrincipalInGin(c, principal)
 			}
 		}
 		c.Next()
 	}
+}
+
+func enforceOriginRealmMatch(c *gin.Context, principal Principal) bool {
+	if c == nil || c.Request == nil {
+		return true
+	}
+	resolvedRealm, hasResolvedRealm := RealmFromContext(c.Request.Context())
+	principalRealm := strings.TrimSpace(principal.Realm)
+	if hasResolvedRealm && principalRealm != "" && !strings.EqualFold(resolvedRealm, principalRealm) {
+		core.RespondWithAppError(c, core.NewAppError(
+			"REALM_MISMATCH",
+			http.StatusForbidden,
+			"Authenticated token realm does not match origin realm",
+		))
+		return false
+	}
+	return true
 }
 
 // RequireRole enforces that the authenticated Principal holds at least one of the specified roles.
@@ -199,10 +242,30 @@ func (m *Middleware) RequirePermission(permissions ...string) gin.HandlerFunc {
 			}
 			allowed, err := authorizer.HasPermission(c, principal, trimmed)
 			if err != nil {
+				if errors.Is(err, ErrRealmMismatch) {
+					core.RespondWithAppError(c, core.NewAppError(
+						"REALM_MISMATCH",
+						http.StatusForbidden,
+						"Authenticated token realm does not match origin realm",
+					))
+					return
+				}
 				if errors.Is(err, ErrUnauthenticated) {
 					if m != nil && m.Authenticator != nil {
 						if refAuth, ok := m.Authenticator.(RefreshableAuthenticator); ok {
-							if refreshedPrincipal, refErr := refAuth.RefreshFromCookie(c); refErr == nil && refreshedPrincipal.IsAuthenticated() {
+							refreshedPrincipal, refErr := refAuth.RefreshFromCookie(c)
+							if errors.Is(refErr, ErrRealmMismatch) {
+								core.RespondWithAppError(c, core.NewAppError(
+									"REALM_MISMATCH",
+									http.StatusForbidden,
+									"Authenticated token realm does not match origin realm",
+								))
+								return
+							}
+							if refErr == nil && refreshedPrincipal.IsAuthenticated() {
+								if !enforceOriginRealmMatch(c, refreshedPrincipal) {
+									return
+								}
 								principal = refreshedPrincipal
 								SetPrincipalInGin(c, principal)
 								allowed, err = authorizer.HasPermission(c, principal, trimmed)
@@ -210,6 +273,14 @@ func (m *Middleware) RequirePermission(permissions ...string) gin.HandlerFunc {
 						}
 					}
 					if err != nil {
+						if errors.Is(err, ErrRealmMismatch) {
+							core.RespondWithAppError(c, core.NewAppError(
+								"REALM_MISMATCH",
+								http.StatusForbidden,
+								"Authenticated token realm does not match origin realm",
+							))
+							return
+						}
 						if errors.Is(err, ErrUnauthenticated) {
 							unauthorized(c)
 							return

@@ -1,6 +1,8 @@
 package router
 
 import (
+	"context"
+
 	"go-backend-template/internal/config"
 	"go-backend-template/internal/core"
 	"go-backend-template/internal/middleware"
@@ -15,6 +17,7 @@ import (
 // Dependencies groups all handlers and middleware required to wire the HTTP router.
 type Dependencies struct {
 	Config         *config.Config
+	RealmResolver  *security.RealmResolver
 	AuthMiddleware *security.Middleware
 	AuthHandler    keycloak.Handler
 	ConfigHandler  uiconfig.Handler
@@ -30,33 +33,63 @@ func New(deps Dependencies) *gin.Engine {
 	}
 	r.Use(middleware.LoggingMiddleware())
 	r.Use(middleware.RecoveryMiddleware())
-	r.Use(middleware.CORSMiddleware(deps.Config))
+
+	var dynamicCORS func(origin string) bool
+	if deps.RealmResolver != nil {
+		dynamicCORS = func(origin string) bool {
+			return deps.RealmResolver.IsAllowedOrigin(context.Background(), origin)
+		}
+	}
+	r.Use(middleware.CORSMiddleware(deps.Config, dynamicCORS))
 
 	registerRoutes(r, deps)
 	return r
 }
 
 func registerRoutes(r *gin.Engine, deps Dependencies) {
+	var realmMiddleware gin.HandlerFunc
+	if deps.RealmResolver != nil {
+		realmMiddleware = deps.RealmResolver.Middleware()
+	}
+	withRealm := func(handlers ...gin.HandlerFunc) []gin.HandlerFunc {
+		if realmMiddleware == nil {
+			return handlers
+		}
+		chain := make([]gin.HandlerFunc, 0, len(handlers)+1)
+		chain = append(chain, realmMiddleware)
+		chain = append(chain, handlers...)
+		return chain
+	}
+
 	// ── Public Routes (Unauthenticated) ──────────────────────────────────
 	r.GET("/health", deps.HealthHandler.HealthCheck)
-	r.GET("/api/config", deps.AuthMiddleware.CheckAuth(), deps.ConfigHandler.GetConfig)
+	r.GET("/api/config", withRealm(deps.AuthMiddleware.CheckAuth(), deps.ConfigHandler.GetConfig)...)
 
 	// Keycloak OIDC / OAuth2 + PKCE S256 Authentication Flow
+	// Callback endpoints bypass origin middleware because Keycloak redirects the browser directly;
+	// Callback verifies the encrypted AuthState's FrontendOrigin & Realm instead.
+	r.GET("/api/auth/callback", deps.AuthHandler.Callback)
+	r.POST("/api/auth/callback", deps.AuthHandler.Callback)
+	r.GET("/redirect", deps.AuthHandler.Callback)
+
 	authGroup := r.Group("/api/auth")
+	if realmMiddleware != nil {
+		authGroup.Use(realmMiddleware)
+	}
 	{
 		authGroup.GET("", deps.AuthHandler.Login)
 		authGroup.GET("/", deps.AuthHandler.Login)
 		authGroup.GET("/login", deps.AuthHandler.Login)
-		authGroup.GET("/callback", deps.AuthHandler.Callback)
-		authGroup.POST("/callback", deps.AuthHandler.Callback)
 		authGroup.GET("/logout", deps.AuthHandler.Logout)
 		authGroup.POST("/logout", deps.AuthHandler.Logout)
 		authGroup.POST("/refresh", deps.AuthHandler.RefreshToken)
 	}
-	r.GET("/redirect", deps.AuthHandler.Callback)
 
 	// ── Protected Routes (Authenticated + Authorized) ────────────────────
 	protected := r.Group("/api")
+	if realmMiddleware != nil {
+		protected.Use(realmMiddleware)
+	}
 	protected.Use(deps.AuthMiddleware.RequireAuth())
 	{
 		// Authenticated User Profile

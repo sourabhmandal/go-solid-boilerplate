@@ -86,7 +86,7 @@ go-backend-template/
 | :--- | :--- | :--- |
 | `GET` | `/health` | Liveness/readiness check (verifies PostgreSQL pool + returns `APP_VERSION`) |
 | `GET` | `/api/config` | Evaluates UI permission flags for the current caller (`CheckAuth`) |
-| `GET` | `/api/auth/login` | Starts Keycloak OAuth2 + PKCE S256 login (`?realm=<realm>&redirect_uri=...`) |
+| `GET` | `/api/auth/login` | Starts Keycloak OAuth2 + PKCE S256 login (resolves realm from caller origin via `realm_origins`, or `?realm=<realm>` when standalone) |
 | `GET/POST` | `/api/auth/callback` | Exchanges authorization code, verifies JWKS, sets HttpOnly cookies |
 | `GET/POST` | `/api/auth/logout` | Revokes Keycloak session and clears auth cookies |
 | `POST` | `/api/auth/refresh` | Rotates HttpOnly access/refresh cookies via Keycloak |
@@ -101,6 +101,28 @@ go-backend-template/
 | `PUT` | `/api/users/:id` | `user#update` (UMA) | Update user attributes/status/role |
 | `PUT` | `/api/users/:id/role` | `user#role:update` (UMA) | Update user's realm role with hierarchy guard |
 | `DELETE` | `/api/users/:id` | `user#delete` (UMA) | Permanently delete user (self-deletion prohibited) |
+
+---
+
+## Multi-Realm Origin Mapping (`realm_origins`)
+
+Multiple separate frontend origins can call one shared Go backend API, with each origin mapped to a Keycloak realm in PostgreSQL and automatically matched to its credentials in `internal/config/service-accounts.json` (or `KEYCLOAK_SERVICE_ACCOUNTS`):
+
+- **Origin-strict for browsers:** `RealmResolver` caches active `origin -> realm` rows from `realm_origins` (60s TTL), dynamically allows mapped origins in CORS, rejects unmapped origins (`403 ORIGIN_NOT_ALLOWED`), blocks cross-realm token replay (`403 REALM_MISMATCH`), and uses host-only `SameSite=None; Secure` cookies when frontend and backend live on separate root domains.
+- **Bearer JWT fallback for non-browser clients:** Requests without `Origin`/`Referer` headers (CLI, `curl`, server-to-server) fall back to the verified `Authorization: Bearer <jwt>` `iss` realm.
+- **Read-only from the application:** The Go application exposes zero write queries (`sqlc` only generates `ListActiveRealmOrigins`) and zero mutation endpoints on `realm_origins`; developers/operators manage rows directly in PostgreSQL:
+
+```sql
+INSERT INTO realm_origins (origin, realm, is_active)
+VALUES
+    ('http://localhost:3000', 'template', TRUE),
+    ('https://app-a.example.com', 'tenant-a', TRUE),
+    ('https://app-b.example.org', 'tenant-b', TRUE)
+ON CONFLICT (origin) DO UPDATE
+    SET realm = EXCLUDED.realm,
+        is_active = EXCLUDED.is_active,
+        updated_at = now();
+```
 
 ---
 

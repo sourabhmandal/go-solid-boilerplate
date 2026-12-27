@@ -276,3 +276,112 @@ func TestMapKeycloakUserToDetailDefaultsToGuest(t *testing.T) {
 		t.Fatalf("expected Roles [GUEST], got %v", mapped.Roles)
 	}
 }
+
+func TestServiceAccountManagerResolvesRealmFromOriginContext(t *testing.T) {
+	kcServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		if !ok {
+			_ = r.ParseForm()
+			user = r.FormValue("client_id")
+			pass = r.FormValue("client_secret")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/realms/tenant-a/protocol/openid-connect/token":
+			if user != "sa-client-a" || pass != "sa-secret-a" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"access_token": "sa-token-a",
+				"token_type":   "Bearer",
+				"expires_in":   300,
+			})
+		case "/realms/tenant-b/protocol/openid-connect/token":
+			if user != "sa-client-b" || pass != "sa-secret-b" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"access_token": "sa-token-b",
+				"token_type":   "Bearer",
+				"expires_in":   300,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer kcServer.Close()
+
+	cfg := &config.Config{
+		KeycloakBaseURL: kcServer.URL,
+		ServiceAccounts: map[string]config.ServiceAccountCredential{
+			"tenant-a": {ClientID: "sa-client-a", ClientSecret: "sa-secret-a"},
+			"tenant-b": {ClientID: "sa-client-b", ClientSecret: "sa-secret-b"},
+		},
+	}
+
+	mgr := NewServiceAccountManager(cfg, nil)
+
+	// Origin-resolved realm selects tenant-b credentials even before Principal exists
+	ctxB := security.ContextWithRealm(context.Background(), "tenant-b")
+	if gotRealm := mgr.Realm(ctxB); gotRealm != "tenant-b" {
+		t.Fatalf("expected Realm(ctxB)=tenant-b, got %q", gotRealm)
+	}
+	tokB, err := mgr.GetServiceAccountToken(ctxB)
+	if err != nil || tokB != "sa-token-b" {
+		t.Fatalf("expected sa-token-b, got %q err=%v", tokB, err)
+	}
+
+	// Non-browser Principal fallback selects tenant-a credentials
+	ctxPrincipalA := security.ContextWithPrincipal(context.Background(), security.Principal{
+		UserID: "u-1",
+		Realm:  "tenant-a",
+	})
+	tokA, err := mgr.GetServiceAccountToken(ctxPrincipalA)
+	if err != nil || tokA != "sa-token-a" {
+		t.Fatalf("expected sa-token-a, got %q err=%v", tokA, err)
+	}
+
+	// Mismatched origin realm vs Principal realm fails fast
+	ctxConflict := security.ContextWithPrincipal(
+		security.ContextWithRealm(context.Background(), "tenant-a"),
+		security.Principal{UserID: "u-1", Realm: "tenant-b"},
+	)
+	if got := mgr.Realm(ctxConflict); got != "" {
+		t.Fatalf("expected empty Realm on origin/principal conflict, got %q", got)
+	}
+	// Cross-realm Logout attempt must return ErrRealmMismatch WITHOUT evicting a warm refreshCache entry
+	p := NewProvider(cfg)
+	fakeRefresh := signTestRS256JWT(t, func() *rsa.PrivateKey {
+		k, _ := rsa.GenerateKey(rand.Reader, 2048)
+		return k
+	}(), map[string]interface{}{
+		"iss": kcServer.URL + "/realms/tenant-b",
+		"sub": "u-b",
+		"typ": "Refresh",
+		"exp": time.Now().Add(time.Hour).Unix(),
+		"iat": time.Now().Unix(),
+	})
+	cacheKey := "tenant-b:" + hashRefreshToken(fakeRefresh)
+	p.refreshMu.Lock()
+	p.refreshCache = map[string]cachedCookieRefresh{
+		cacheKey: {
+			jwt:       &gocloak.JWT{AccessToken: "cached-access"},
+			principal: security.Principal{UserID: "u-b", Realm: "tenant-b"},
+			expiresAt: time.Now().Add(time.Minute),
+		},
+	}
+	p.refreshMu.Unlock()
+
+	ctxOriginA := security.ContextWithRealm(context.Background(), "tenant-a")
+	if err := p.Logout(ctxOriginA, fakeRefresh); !errors.Is(err, ErrRealmMismatch) {
+		t.Fatalf("expected ErrRealmMismatch on cross-realm Logout, got %v", err)
+	}
+	p.refreshMu.Lock()
+	_, stillCached := p.refreshCache[cacheKey]
+	p.refreshMu.Unlock()
+	if !stillCached {
+		t.Fatal("expected cross-realm Logout not to evict victim realm's refreshCache entry")
+	}
+}

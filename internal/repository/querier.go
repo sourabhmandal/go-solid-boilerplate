@@ -9,9 +9,7 @@ import (
 )
 
 type Querier interface {
-	CountAuditLogs(ctx context.Context, arg *CountAuditLogsParams) (int64, error)
-	CreateAuditLog(ctx context.Context, arg *CreateAuditLogParams) (*AuditLog, error)
-	ListAuditLogs(ctx context.Context, arg *ListAuditLogsParams) ([]*AuditLog, error)
+	ListActiveRealmOrigins(ctx context.Context) ([]*ListActiveRealmOriginsRow, error)
 }
 
 var _ Querier = (*Queries)(nil)
