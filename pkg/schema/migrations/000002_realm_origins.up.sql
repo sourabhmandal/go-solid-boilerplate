@@ -1,0 +1,39 @@
+CREATE TABLE IF NOT EXISTS realm_origins (
+    origin VARCHAR(255) PRIMARY KEY,
+    realm VARCHAR(255) NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT ck_realm_origins_origin_format CHECK (
+        origin = lower(btrim(origin))
+        AND origin ~ '^https?://[^/]+$'
+    ),
+    CONSTRAINT ck_realm_origins_realm_nonempty CHECK (btrim(realm) <> '')
+);
+
+CREATE INDEX IF NOT EXISTS ix_realm_origins_active_realm
+    ON realm_origins (realm)
+    WHERE is_active = TRUE;
+
+CREATE OR REPLACE FUNCTION prevent_realm_origins_mutation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF coalesce(current_setting('app.allow_realm_origins_write', TRUE), '') <> 'on' THEN
+        RAISE EXCEPTION 'realm_origins is read-only; set LOCAL app.allow_realm_origins_write = ''on'' in an admin transaction to modify rows'
+            USING ERRCODE = '25006';
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    NEW.updated_at := now();
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_realm_origins_readonly ON realm_origins;
+CREATE TRIGGER trg_realm_origins_readonly
+    BEFORE INSERT OR UPDATE OR DELETE ON realm_origins
+    FOR EACH ROW
+    EXECUTE FUNCTION prevent_realm_origins_mutation();

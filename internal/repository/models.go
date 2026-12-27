@@ -21,3 +21,11 @@ type AuditLog struct {
 	Metadata     json.RawMessage    `db:"metadata" json:"metadata"`
 	CreatedAt    pgtype.Timestamptz `db:"created_at" json:"created_at"`
 }
+
+type RealmOrigin struct {
+	Origin    string             `db:"origin" json:"origin"`
+	Realm     string             `db:"realm" json:"realm"`
+	IsActive  bool               `db:"is_active" json:"is_active"`
+	CreatedAt pgtype.Timestamptz `db:"created_at" json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `db:"updated_at" json:"updated_at"`
+}
