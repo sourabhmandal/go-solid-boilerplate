@@ -25,6 +25,9 @@ func TestRealmOriginsReadOnlyQuerierAndSchemaParity(t *testing.T) {
 	foundList := false
 	for i := 0; i < querierType.NumMethod(); i++ {
 		name := querierType.Method(i).Name
+		if strings.Contains(strings.ToLower(name), "audit") {
+			t.Fatalf("expected audit_logs queries to be removed from Querier, found %s", name)
+		}
 		if name == "ListActiveRealmOrigins" {
 			foundList = true
 		}
@@ -46,13 +49,28 @@ func TestRealmOriginsReadOnlyQuerierAndSchemaParity(t *testing.T) {
 	_ = fn
 
 	repoRoot := filepath.Join("..", "..")
-	migrationSQL, err := os.ReadFile(filepath.Join(repoRoot, "pkg", "schema", "migrations", "000002_realm_origins.up.sql"))
+	migrationSQL, err := os.ReadFile(filepath.Join(repoRoot, "pkg", "schema", "migrations", "000001_init.up.sql"))
 	if err != nil {
-		t.Fatalf("failed to read 000002_realm_origins.up.sql: %v", err)
+		t.Fatalf("failed to read 000001_init.up.sql: %v", err)
 	}
 	schemaSQL, err := os.ReadFile(filepath.Join(repoRoot, "pkg", "schema", "schema.sql"))
 	if err != nil {
 		t.Fatalf("failed to read schema.sql: %v", err)
+	}
+	if strings.Contains(strings.ToLower(string(migrationSQL)), "audit_logs") {
+		t.Error("expected 000001_init.up.sql not to contain audit_logs")
+	}
+	if strings.Contains(strings.ToLower(string(schemaSQL)), "audit_logs") {
+		t.Error("expected pkg/schema/schema.sql not to contain audit_logs")
+	}
+	if _, err := os.Stat(filepath.Join(repoRoot, "pkg", "schema", "migrations", "000002_realm_origins.up.sql")); !os.IsNotExist(err) {
+		t.Error("expected 000002_realm_origins.up.sql to be consolidated into 000001_init.up.sql")
+	}
+	if _, err := os.Stat(filepath.Join(repoRoot, "pkg", "schema", "queries", "audit_logs.sql")); !os.IsNotExist(err) {
+		t.Error("expected pkg/schema/queries/audit_logs.sql to be removed")
+	}
+	if _, err := os.Stat("audit_logs.sql.go"); !os.IsNotExist(err) {
+		t.Error("expected internal/repository/audit_logs.sql.go to be removed")
 	}
 
 	for _, requiredFragment := range []string{
@@ -67,7 +85,7 @@ func TestRealmOriginsReadOnlyQuerierAndSchemaParity(t *testing.T) {
 		"app.allow_realm_origins_write",
 	} {
 		if !strings.Contains(string(migrationSQL), requiredFragment) {
-			t.Errorf("migration 000002_realm_origins.up.sql missing %q", requiredFragment)
+			t.Errorf("migration 000001_init.up.sql missing %q", requiredFragment)
 		}
 		if !strings.Contains(string(schemaSQL), requiredFragment) {
 			t.Errorf("pkg/schema/schema.sql missing %q", requiredFragment)
