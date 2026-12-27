@@ -14,6 +14,8 @@ var (
 	ErrForbidden = errors.New("forbidden")
 	// ErrAuthUnavailable indicates an upstream or infrastructure failure during authentication.
 	ErrAuthUnavailable = errors.New("authentication service unavailable")
+	// ErrRealmMismatch indicates a request's origin-resolved realm conflicts with its token or principal realm.
+	ErrRealmMismatch = errors.New("realm mismatch between origin and token")
 )
 
 // Authenticator establishes the caller's identity from a raw credential (e.g. Bearer JWT).

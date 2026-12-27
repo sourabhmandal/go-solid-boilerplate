@@ -351,7 +351,37 @@ func TestServiceAccountManagerResolvesRealmFromOriginContext(t *testing.T) {
 	if got := mgr.Realm(ctxConflict); got != "" {
 		t.Fatalf("expected empty Realm on origin/principal conflict, got %q", got)
 	}
-	if _, err := mgr.GetServiceAccountToken(ctxConflict); !errors.Is(err, ErrRealmMismatch) {
-		t.Fatalf("expected ErrRealmMismatch, got %v", err)
+	// Cross-realm Logout attempt must return ErrRealmMismatch WITHOUT evicting a warm refreshCache entry
+	p := NewProvider(cfg)
+	fakeRefresh := signTestRS256JWT(t, func() *rsa.PrivateKey {
+		k, _ := rsa.GenerateKey(rand.Reader, 2048)
+		return k
+	}(), map[string]interface{}{
+		"iss": kcServer.URL + "/realms/tenant-b",
+		"sub": "u-b",
+		"typ": "Refresh",
+		"exp": time.Now().Add(time.Hour).Unix(),
+		"iat": time.Now().Unix(),
+	})
+	cacheKey := "tenant-b:" + hashRefreshToken(fakeRefresh)
+	p.refreshMu.Lock()
+	p.refreshCache = map[string]cachedCookieRefresh{
+		cacheKey: {
+			jwt:       &gocloak.JWT{AccessToken: "cached-access"},
+			principal: security.Principal{UserID: "u-b", Realm: "tenant-b"},
+			expiresAt: time.Now().Add(time.Minute),
+		},
+	}
+	p.refreshMu.Unlock()
+
+	ctxOriginA := security.ContextWithRealm(context.Background(), "tenant-a")
+	if err := p.Logout(ctxOriginA, fakeRefresh); !errors.Is(err, ErrRealmMismatch) {
+		t.Fatalf("expected ErrRealmMismatch on cross-realm Logout, got %v", err)
+	}
+	p.refreshMu.Lock()
+	_, stillCached := p.refreshCache[cacheKey]
+	p.refreshMu.Unlock()
+	if !stillCached {
+		t.Fatal("expected cross-realm Logout not to evict victim realm's refreshCache entry")
 	}
 }

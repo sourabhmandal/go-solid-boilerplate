@@ -26,7 +26,8 @@ const (
 	// OriginGinKey is the key used to store the normalized frontend origin in gin.Context.
 	OriginGinKey = "resolved_origin"
 
-	defaultRealmCacheTTL = 60 * time.Second
+	defaultRealmCacheTTL       = 60 * time.Second
+	defaultStaleRetryCooldown  = 5 * time.Second
 )
 
 // RealmOriginStore provides read-only access to active origin-to-realm mappings in PostgreSQL.
@@ -207,12 +208,19 @@ func (r *RealmResolver) loadSnapshot(ctx context.Context) (map[string]string, er
 	hadSnapshot := r.hasSnapshot
 	r.mu.RUnlock()
 
-	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	queryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
 	rows, err := r.store.ListActiveRealmOrigins(queryCtx)
 	if err != nil {
 		if hadSnapshot {
+			retryCooldown := defaultStaleRetryCooldown
+			if r.ttl > 0 && r.ttl < retryCooldown {
+				retryCooldown = r.ttl
+			}
+			r.mu.Lock()
+			r.expiresAt = time.Now().Add(retryCooldown)
+			r.mu.Unlock()
 			slog.Warn("failed to refresh realm_origins cache; serving last known snapshot", "error", err)
 			return staleSnap, nil
 		}
@@ -226,9 +234,18 @@ func (r *RealmResolver) loadSnapshot(ctx context.Context) (map[string]string, er
 		}
 		normOrigin, ok := NormalizeOrigin(row.Origin)
 		realm := strings.TrimSpace(row.Realm)
-		if ok && realm != "" {
-			next[normOrigin] = realm
+		if !ok || realm == "" {
+			continue
 		}
+		if existingRealm, exists := next[normOrigin]; exists && existingRealm != realm {
+			slog.Warn("conflicting normalized origin in realm_origins; keeping first entry",
+				"origin", normOrigin,
+				"kept_realm", existingRealm,
+				"ignored_realm", realm,
+			)
+			continue
+		}
+		next[normOrigin] = realm
 	}
 
 	r.mu.Lock()

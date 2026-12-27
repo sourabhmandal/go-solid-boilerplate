@@ -157,8 +157,9 @@ func (h *handler) Callback(c *gin.Context) {
 		errDesc := c.Query("error_description")
 		slog.Warn("keycloak auth callback error", "error", errParam, "description", errDesc)
 
+		frontendTarget := h.resolveCallbackErrorFrontend(c, strings.TrimSpace(c.Query("state")))
 		target := fmt.Sprintf("%s/?error=%s&error_description=%s",
-			strings.TrimRight(h.cfg.FrontendBaseURL, "/"),
+			strings.TrimRight(frontendTarget, "/"),
 			url.QueryEscape(errParam),
 			url.QueryEscape(errDesc),
 		)
@@ -202,10 +203,6 @@ func (h *handler) Callback(c *gin.Context) {
 		core.RespondWithAppError(c, core.NewBadRequestError("malformed authentication state"))
 		return
 	}
-	if !ConsumeStateCookie(c, h.cfg, stateParam, authState.FrontendOrigin) {
-		core.RespondWithAppError(c, core.NewBadRequestError("invalid authentication state"))
-		return
-	}
 	if !authState.IssuedAt.IsZero() && time.Since(authState.IssuedAt) > 15*time.Minute {
 		core.RespondWithAppError(c, core.NewBadRequestError("authentication state expired"))
 		return
@@ -227,10 +224,24 @@ func (h *handler) Callback(c *gin.Context) {
 		core.RespondWithAppError(c, core.NewBadRequestError("keycloak realm is required"))
 		return
 	}
-
 	frontendBase := h.cfg.FrontendBaseURL
 	if strings.TrimSpace(authState.FrontendOrigin) != "" {
 		frontendBase = strings.TrimSpace(authState.FrontendOrigin)
+		if c.Request.Method == http.MethodPost {
+			callerOriginRaw := strings.TrimSpace(c.GetHeader("Origin"))
+			if callerOriginRaw == "" {
+				callerOriginRaw = strings.TrimSpace(c.GetHeader("Referer"))
+			}
+			normCallerOrigin, ok := security.NormalizeOrigin(callerOriginRaw)
+			if !ok || !strings.EqualFold(normCallerOrigin, frontendBase) {
+				core.RespondWithAppError(c, core.NewAppError(
+					"ORIGIN_MISMATCH",
+					http.StatusForbidden,
+					"Callback caller origin does not match login origin",
+				))
+				return
+			}
+		}
 		if h.provider != nil && h.provider.realmResolver != nil {
 			_, mappedRealm, ok, resErr := h.provider.realmResolver.ResolveOrigin(c.Request.Context(), frontendBase)
 			if resErr != nil {
@@ -246,6 +257,11 @@ func (h *handler) Callback(c *gin.Context) {
 				return
 			}
 		}
+	}
+
+	if !ConsumeStateCookie(c, h.cfg, stateParam, authState.FrontendOrigin) {
+		core.RespondWithAppError(c, core.NewBadRequestError("invalid authentication state"))
+		return
 	}
 
 	jwt, err := h.provider.ExchangeAuthorizationCode(c.Request.Context(), code, redirectURI, authState.CodeVerifier, realm)
@@ -534,6 +550,34 @@ func (h *handler) RefreshToken(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, response)
+}
+
+func (h *handler) resolveCallbackErrorFrontend(c *gin.Context, stateParam string) string {
+	fallback := strings.TrimSpace(h.cfg.FrontendBaseURL)
+	if stateParam == "" {
+		return fallback
+	}
+	decrypted, err := DecryptAESGCM(stateParam, h.stateKey)
+	if err != nil {
+		return fallback
+	}
+	var st AuthState
+	if err := json.Unmarshal([]byte(decrypted), &st); err != nil {
+		return fallback
+	}
+	origin := strings.TrimSpace(st.FrontendOrigin)
+	if origin == "" {
+		return fallback
+	}
+	if !ConsumeStateCookie(c, h.cfg, stateParam, origin) {
+		return fallback
+	}
+	if h.provider != nil && h.provider.realmResolver != nil {
+		if _, mappedRealm, ok, resErr := h.provider.realmResolver.ResolveOrigin(c.Request.Context(), origin); resErr != nil || !ok || (st.Realm != "" && !strings.EqualFold(mappedRealm, st.Realm)) {
+			return fallback
+		}
+	}
+	return origin
 }
 
 func defaultPostLoginURL(frontendBaseURL string) string {

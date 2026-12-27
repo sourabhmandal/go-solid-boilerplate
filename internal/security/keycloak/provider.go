@@ -311,9 +311,15 @@ func (p *Provider) AuthenticateRequest(c *gin.Context) (security.Principal, erro
 		return security.Principal{}, security.ErrUnauthenticated
 	}
 	ctx := c.Request.Context()
+	ctxRealm, hasCtxRealm := security.RealmFromContext(ctx)
 
 	if authHeader := strings.TrimSpace(c.GetHeader("Authorization")); strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
 		rawToken := strings.TrimSpace(authHeader[7:])
+		if hasCtxRealm {
+			if tokRealm := ExtractRealmFromRawJWT(rawToken); tokRealm != "" && !strings.EqualFold(ctxRealm, tokRealm) {
+				return security.Principal{}, ErrRealmMismatch
+			}
+		}
 		if principal, _, err := p.VerifyAccessToken(ctx, rawToken); err == nil && principal.IsAuthenticated() {
 			return principal, nil
 		}
@@ -321,6 +327,11 @@ func (p *Provider) AuthenticateRequest(c *gin.Context) (security.Principal, erro
 
 	if accessCookie, err := c.Request.Cookie(config.CookieAccessToken); err == nil && strings.TrimSpace(accessCookie.Value) != "" {
 		rawToken := strings.TrimSpace(accessCookie.Value)
+		if hasCtxRealm {
+			if tokRealm := ExtractRealmFromRawJWT(rawToken); tokRealm != "" && !strings.EqualFold(ctxRealm, tokRealm) {
+				return security.Principal{}, ErrRealmMismatch
+			}
+		}
 		if principal, _, err := p.VerifyAccessToken(ctx, rawToken); err == nil && principal.IsAuthenticated() {
 			return principal, nil
 		}
@@ -334,16 +345,26 @@ func hashRefreshToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// InvalidateRefreshCache removes any recently cached cookie-refresh result for the given refresh token.
+func refreshCacheKey(realmScope, token string) string {
+	trimmedRealm := strings.ToLower(strings.TrimSpace(realmScope))
+	if trimmedRealm == "" {
+		trimmedRealm = "_"
+	}
+	return trimmedRealm + ":" + hashRefreshToken(token)
+}
+
+// InvalidateRefreshCache removes any recently cached cookie-refresh result for the given refresh token across realms.
 func (p *Provider) InvalidateRefreshCache(refreshToken string) {
 	trimmed := strings.TrimSpace(refreshToken)
 	if trimmed == "" {
 		return
 	}
-	tokenKey := hashRefreshToken(trimmed)
+	suffix := ":" + hashRefreshToken(trimmed)
 	p.refreshMu.Lock()
-	if p.refreshCache != nil {
-		delete(p.refreshCache, tokenKey)
+	for k := range p.refreshCache {
+		if strings.HasSuffix(k, suffix) {
+			delete(p.refreshCache, k)
+		}
 	}
 	p.refreshMu.Unlock()
 }
@@ -359,13 +380,30 @@ func (p *Provider) RefreshFromCookie(c *gin.Context) (security.Principal, error)
 	refreshCookie, err := c.Request.Cookie(config.CookieRefreshToken)
 	if err != nil || strings.TrimSpace(refreshCookie.Value) == "" {
 		if accessCookie, acErr := c.Request.Cookie(config.CookieAccessToken); acErr == nil && strings.TrimSpace(accessCookie.Value) != "" {
-			ClearAuthCookies(c, p.cfg)
+			if _, hasOriginRealm := security.RealmFromContext(ctx); !hasOriginRealm {
+				ClearAuthCookies(c, p.cfg)
+			} else if tokRealm := ExtractRealmFromRawJWT(accessCookie.Value); tokRealm == "" {
+				ClearAuthCookies(c, p.cfg)
+			} else if ctxRealm, _ := security.RealmFromContext(ctx); strings.EqualFold(ctxRealm, tokRealm) {
+				ClearAuthCookies(c, p.cfg)
+			} else {
+				return security.Principal{}, ErrRealmMismatch
+			}
 		}
 		return security.Principal{}, security.ErrUnauthenticated
 	}
 
 	refreshToken := strings.TrimSpace(refreshCookie.Value)
-	tokenKey := hashRefreshToken(refreshToken)
+	ctxRealm, hasCtxRealm := security.RealmFromContext(ctx)
+	tokenRealm := ExtractRealmFromRawJWT(refreshToken)
+	if hasCtxRealm && tokenRealm != "" && !strings.EqualFold(ctxRealm, tokenRealm) {
+		return security.Principal{}, ErrRealmMismatch
+	}
+	realmScope := ctxRealm
+	if realmScope == "" {
+		realmScope = tokenRealm
+	}
+	tokenKey := refreshCacheKey(realmScope, refreshToken)
 
 	p.refreshMu.Lock()
 	if p.refreshInflight == nil {
@@ -378,6 +416,9 @@ func (p *Provider) RefreshFromCookie(c *gin.Context) (security.Principal, error)
 	if cached, ok := p.refreshCache[tokenKey]; ok {
 		if time.Now().Before(cached.expiresAt) {
 			p.refreshMu.Unlock()
+			if hasCtxRealm && cached.principal.Realm != "" && !strings.EqualFold(ctxRealm, cached.principal.Realm) {
+				return security.Principal{}, ErrRealmMismatch
+			}
 			SetAuthCookies(c, p.cfg, cached.jwt)
 			return cached.principal, nil
 		}
@@ -396,6 +437,9 @@ func (p *Provider) RefreshFromCookie(c *gin.Context) (security.Principal, error)
 				ClearAuthCookies(c, p.cfg)
 			}
 			return security.Principal{}, flight.err
+		}
+		if hasCtxRealm && flight.principal.Realm != "" && !strings.EqualFold(ctxRealm, flight.principal.Realm) {
+			return security.Principal{}, ErrRealmMismatch
 		}
 		SetAuthCookies(c, p.cfg, flight.jwt)
 		return flight.principal, nil
@@ -465,6 +509,10 @@ func (p *Provider) RefreshFromCookie(c *gin.Context) (security.Principal, error)
 		clearOnFailure = true
 		ClearAuthCookies(c, p.cfg)
 		return security.Principal{}, security.ErrUnauthenticated
+	}
+	if hasCtxRealm && principal.Realm != "" && !strings.EqualFold(ctxRealm, principal.Realm) {
+		flightErr = ErrRealmMismatch
+		return security.Principal{}, ErrRealmMismatch
 	}
 
 	principal.AccessToken = newJWT.AccessToken
@@ -578,7 +626,6 @@ func (p *Provider) RefreshToken(ctx context.Context, refreshToken string, realm 
 
 // Logout terminates the Keycloak session associated with the given refresh token via GoCloak's Logout API.
 func (p *Provider) Logout(ctx context.Context, refreshToken string, realm ...string) error {
-	p.InvalidateRefreshCache(refreshToken)
 	if strings.TrimSpace(refreshToken) == "" || p.gocloakClient == nil {
 		return nil
 	}
@@ -602,6 +649,7 @@ func (p *Provider) Logout(ctx context.Context, refreshToken string, realm ...str
 			return err
 		}
 	}
+	p.InvalidateRefreshCache(refreshToken)
 	return p.gocloakClient.Logout(
 		ctx,
 		cred.ClientID,

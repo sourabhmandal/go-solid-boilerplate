@@ -110,7 +110,7 @@ func (m *Middleware) RequireAuth() gin.HandlerFunc {
 				})
 				return
 			}
-			if isRealmMismatchError(err) {
+			if errors.Is(err, ErrRealmMismatch) {
 				core.RespondWithAppError(c, core.NewAppError(
 					"REALM_MISMATCH",
 					http.StatusForbidden,
@@ -144,7 +144,7 @@ func (m *Middleware) CheckAuth() gin.HandlerFunc {
 		if m != nil && m.Authenticator != nil {
 			principal, err := m.authenticateGin(c)
 			if err != nil {
-				if isRealmMismatchError(err) {
+				if errors.Is(err, ErrRealmMismatch) {
 					core.RespondWithAppError(c, core.NewAppError(
 						"REALM_MISMATCH",
 						http.StatusForbidden,
@@ -161,10 +161,6 @@ func (m *Middleware) CheckAuth() gin.HandlerFunc {
 		}
 		c.Next()
 	}
-}
-
-func isRealmMismatchError(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "realm mismatch")
 }
 
 func enforceOriginRealmMatch(c *gin.Context, principal Principal) bool {
@@ -246,10 +242,30 @@ func (m *Middleware) RequirePermission(permissions ...string) gin.HandlerFunc {
 			}
 			allowed, err := authorizer.HasPermission(c, principal, trimmed)
 			if err != nil {
+				if errors.Is(err, ErrRealmMismatch) {
+					core.RespondWithAppError(c, core.NewAppError(
+						"REALM_MISMATCH",
+						http.StatusForbidden,
+						"Authenticated token realm does not match origin realm",
+					))
+					return
+				}
 				if errors.Is(err, ErrUnauthenticated) {
 					if m != nil && m.Authenticator != nil {
 						if refAuth, ok := m.Authenticator.(RefreshableAuthenticator); ok {
-							if refreshedPrincipal, refErr := refAuth.RefreshFromCookie(c); refErr == nil && refreshedPrincipal.IsAuthenticated() {
+							refreshedPrincipal, refErr := refAuth.RefreshFromCookie(c)
+							if errors.Is(refErr, ErrRealmMismatch) {
+								core.RespondWithAppError(c, core.NewAppError(
+									"REALM_MISMATCH",
+									http.StatusForbidden,
+									"Authenticated token realm does not match origin realm",
+								))
+								return
+							}
+							if refErr == nil && refreshedPrincipal.IsAuthenticated() {
+								if !enforceOriginRealmMatch(c, refreshedPrincipal) {
+									return
+								}
 								principal = refreshedPrincipal
 								SetPrincipalInGin(c, principal)
 								allowed, err = authorizer.HasPermission(c, principal, trimmed)
@@ -257,6 +273,14 @@ func (m *Middleware) RequirePermission(permissions ...string) gin.HandlerFunc {
 						}
 					}
 					if err != nil {
+						if errors.Is(err, ErrRealmMismatch) {
+							core.RespondWithAppError(c, core.NewAppError(
+								"REALM_MISMATCH",
+								http.StatusForbidden,
+								"Authenticated token realm does not match origin realm",
+							))
+							return
+						}
 						if errors.Is(err, ErrUnauthenticated) {
 							unauthorized(c)
 							return

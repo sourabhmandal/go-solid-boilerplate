@@ -134,7 +134,7 @@ func TestMultiRealmEndToEndOriginResolutionAndServiceAccounts(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/realms/tenant-b/protocol/openid-connect/token":
 			switch r.FormValue("grant_type") {
-			case "authorization_code":
+			case "authorization_code", "refresh_token":
 				if user != "client-b" || pass != "secret-b" {
 					w.WriteHeader(http.StatusUnauthorized)
 					return
@@ -333,5 +333,90 @@ func TestMultiRealmEndToEndOriginResolutionAndServiceAccounts(t *testing.T) {
 	engine.ServeHTTP(usersCLIW, usersCLIReq)
 	if usersCLIW.Code != http.StatusOK {
 		t.Fatalf("expected 200 on non-browser Bearer /api/users for tenant-b, got %d: %s", usersCLIW.Code, usersCLIW.Body.String())
+	}
+
+	// 9. Warm-cache RefreshFromCookie replay from cross-realm Origin must return 403 REALM_MISMATCH WITH NO Set-Cookie leakage
+	kcServerRefreshAdded := signRouterTestJWT(t, privKey, map[string]interface{}{
+		"iss": kcURL + "/realms/tenant-b", "sub": "user-b-1", "typ": "Refresh",
+		"exp": time.Now().Add(2 * time.Hour).Unix(), "iat": time.Now().Unix(),
+	})
+	// First warm refreshCache legitimately on tenant-b
+	warmReq := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	warmReq.Header.Set("Origin", "https://app-b.org")
+	warmReq.AddCookie(&http.Cookie{Name: config.CookieRefreshToken, Value: kcServerRefreshAdded})
+	warmW := httptest.NewRecorder()
+	engine.ServeHTTP(warmW, warmReq)
+	if warmW.Code != http.StatusOK {
+		t.Fatalf("expected 200 warming refreshCache on tenant-b, got %d: %s", warmW.Code, warmW.Body.String())
+	}
+
+	// Immediately replay the SAME tenant-b refresh cookie from Origin https://app-a.io while refreshCache is warm
+	crossCookieReplayReq := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	crossCookieReplayReq.Header.Set("Origin", "https://app-a.io")
+	crossCookieReplayReq.AddCookie(&http.Cookie{Name: config.CookieRefreshToken, Value: kcServerRefreshAdded})
+	crossCookieReplayW := httptest.NewRecorder()
+	engine.ServeHTTP(crossCookieReplayW, crossCookieReplayReq)
+	if crossCookieReplayW.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 REALM_MISMATCH on cross-realm cookie refresh, got %d: %s", crossCookieReplayW.Code, crossCookieReplayW.Body.String())
+	}
+	if len(crossCookieReplayW.Result().Cookies()) > 0 {
+		t.Fatalf("expected zero Set-Cookie headers on cross-realm 403 response, got %v", crossCookieReplayW.Result().Cookies())
+	}
+
+	// 10. Callback error redirect returns user to sealed AuthState.FrontendOrigin (not default FrontendBaseURL)
+	errLoginReq := httptest.NewRequest(http.MethodGet, "/api/auth/login?redirect_uri=https://app-b.org/home", nil)
+	errLoginW := httptest.NewRecorder()
+	engine.ServeHTTP(errLoginW, errLoginReq)
+	errLoc, _ := url.Parse(errLoginW.Header().Get("Location"))
+	errState := errLoc.Query().Get("state")
+	var errStateCk *http.Cookie
+	for _, ck := range errLoginW.Result().Cookies() {
+		if ck.Name == config.CookieAuthState {
+			errStateCk = ck
+		}
+	}
+	cbErrReq := httptest.NewRequest(http.MethodGet, "/api/auth/callback?error=access_denied&error_description=cancelled&state="+url.QueryEscape(errState), nil)
+	cbErrReq.AddCookie(errStateCk)
+	cbErrW := httptest.NewRecorder()
+	engine.ServeHTTP(cbErrW, cbErrReq)
+	if cbErrW.Code != http.StatusFound || !strings.HasPrefix(cbErrW.Header().Get("Location"), "https://app-b.org/?error=access_denied") {
+		t.Fatalf("expected callback error redirect to https://app-b.org, got %d loc=%q", cbErrW.Code, cbErrW.Header().Get("Location"))
+	}
+
+	// 11. POST /api/auth/callback from a mismatched Origin (https://app-a.io trying to exchange https://app-b.org's state) is rejected with 403 ORIGIN_MISMATCH
+	postLoginReq := httptest.NewRequest(http.MethodGet, "/api/auth/login?redirect_uri=https://app-b.org/home", nil)
+	postLoginW := httptest.NewRecorder()
+	engine.ServeHTTP(postLoginW, postLoginReq)
+	postLoc, _ := url.Parse(postLoginW.Header().Get("Location"))
+	postState := postLoc.Query().Get("state")
+	var postStateCk *http.Cookie
+	for _, ck := range postLoginW.Result().Cookies() {
+		if ck.Name == config.CookieAuthState {
+			postStateCk = ck
+		}
+	}
+	postBody := strings.NewReader(`{"code":"test-code","state":"` + postState + `"}`)
+	postCbReq := httptest.NewRequest(http.MethodPost, "/api/auth/callback", postBody)
+	postCbReq.Header.Set("Content-Type", "application/json")
+	postCbReq.Header.Set("Origin", "https://app-a.io")
+	// Include a shadowing first kc_auth_state cookie to also test multi-cookie ConsumeStateCookie handling
+	postCbReq.AddCookie(&http.Cookie{Name: config.CookieAuthState, Value: "shadowing-other-domain-cookie"})
+	postCbReq.AddCookie(postStateCk)
+	postCbW := httptest.NewRecorder()
+	engine.ServeHTTP(postCbW, postCbReq)
+	if postCbW.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 ORIGIN_MISMATCH on cross-origin POST /api/auth/callback, got %d: %s", postCbW.Code, postCbW.Body.String())
+	}
+
+	// Same POST /api/auth/callback from matching Origin https://app-b.org succeeds even with shadowing kc_auth_state cookie present
+	postCbValidReq := httptest.NewRequest(http.MethodPost, "/api/auth/callback", strings.NewReader(`{"code":"test-code","state":"`+postState+`"}`))
+	postCbValidReq.Header.Set("Content-Type", "application/json")
+	postCbValidReq.Header.Set("Origin", "https://app-b.org")
+	postCbValidReq.AddCookie(&http.Cookie{Name: config.CookieAuthState, Value: "shadowing-other-domain-cookie"})
+	postCbValidReq.AddCookie(postStateCk)
+	postCbValidW := httptest.NewRecorder()
+	engine.ServeHTTP(postCbValidW, postCbValidReq)
+	if postCbValidW.Code != http.StatusOK {
+		t.Fatalf("expected 200 on matching-origin POST /api/auth/callback with shadowing cookie, got %d: %s", postCbValidW.Code, postCbValidW.Body.String())
 	}
 }

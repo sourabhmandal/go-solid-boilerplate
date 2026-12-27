@@ -261,23 +261,30 @@ func TestRealmResolverSnapshotTTLAndStaleFallback(t *testing.T) {
 		store.err = errors.New("temporary network blip")
 		time.Sleep(55 * time.Millisecond)
 
-		_, realm, ok, err := resolver.ResolveOrigin(context.Background(), "https://app-a.com")
-		if err != nil || !ok || realm != "tenant-a" {
-			t.Fatalf("expected stale snapshot fallback, got realm=%q ok=%v err=%v", realm, ok, err)
+		callsBeforeOutage := store.calls.Load()
+		for i := 0; i < 4; i++ {
+			_, realm, ok, err := resolver.ResolveOrigin(context.Background(), "https://app-a.com")
+			if err != nil || !ok || realm != "tenant-a" {
+				t.Fatalf("expected stale snapshot fallback, got realm=%q ok=%v err=%v", realm, ok, err)
+			}
+		}
+		if got := store.calls.Load() - callsBeforeOutage; got != 1 {
+			t.Fatalf("expected stale-on-error backoff to throttle DB retries to 1 call, got %d", got)
 		}
 
-		// Recover DB with updated row and expire TTL again
+		// Canceled caller context must not abort background snapshot refresh
 		store.err = nil
 		store.rows = []*repository.ListActiveRealmOriginsRow{
 			{Origin: "https://app-b.com", Realm: "tenant-b"},
 		}
-		time.Sleep(55 * time.Millisecond)
-
+		time.Sleep(60 * time.Millisecond)
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if !resolver.IsAllowedOrigin(canceledCtx, "https://app-b.com") {
+			t.Fatal("expected snapshot refresh to succeed despite canceled caller context")
+		}
 		if resolver.IsAllowedOrigin(context.Background(), "https://app-a.com") {
 			t.Error("expected deactivated app-a.com to no longer be allowed after refresh")
-		}
-		if !resolver.IsAllowedOrigin(context.Background(), "https://app-b.com") {
-			t.Error("expected newly active app-b.com to be allowed after refresh")
 		}
 	})
 }
@@ -426,4 +433,72 @@ func TestRealmResolverMiddlewareAndCrossRealmGuard(t *testing.T) {
 		r.ServeHTTP(wCheck, reqCheck)
 		assertErrorCode(t, wCheck, http.StatusForbidden, "REALM_MISMATCH")
 	})
+
+	t.Run("RequirePermission cookie refresh enforces realm match and propagates ErrRealmMismatch as 403", func(t *testing.T) {
+		refMismatchAuth := &mockRefreshAuthenticator{
+			mockAuthenticator: mockAuthenticator{
+				principal: Principal{UserID: "u-1", Role: "USER", Realm: "tenant-a"},
+			},
+			refreshErr: ErrRealmMismatch,
+		}
+		unauthAuthorizer := &mockAuthorizer{permErr: ErrUnauthenticated}
+		mwMismatch := NewMiddleware(refMismatchAuth, unauthAuthorizer)
+
+		rPerm := gin.New()
+		rPerm.Use(resolver.Middleware())
+		rPerm.GET("/api/items", mwMismatch.RequireAuth(), mwMismatch.RequirePermission("item#read"), func(c *gin.Context) {
+			c.Status(http.StatusOK)
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/api/items", nil)
+		req.Header.Set("Origin", "https://app-a.com")
+		req.Header.Set("Authorization", "Bearer tok-a")
+		w := httptest.NewRecorder()
+		rPerm.ServeHTTP(w, req)
+		assertErrorCode(t, w, http.StatusForbidden, "REALM_MISMATCH")
+
+		// Also reject if RefreshFromCookie returns a principal belonging to a different realm
+		refCrossPrincipal := &mockRefreshAuthenticator{
+			mockAuthenticator: mockAuthenticator{
+				principal: Principal{UserID: "u-1", Role: "USER", Realm: "tenant-a"},
+			},
+			refreshPrincipal: Principal{UserID: "u-2", Role: "USER", Realm: "tenant-b"},
+		}
+		mwCross := NewMiddleware(refCrossPrincipal, unauthAuthorizer)
+		rCross := gin.New()
+		rCross.Use(resolver.Middleware())
+		rCross.GET("/api/items", mwCross.RequireAuth(), mwCross.RequirePermission("item#read"), func(c *gin.Context) {
+			c.Status(http.StatusOK)
+		})
+		wCross := httptest.NewRecorder()
+		rCross.ServeHTTP(wCross, req)
+		assertErrorCode(t, wCross, http.StatusForbidden, "REALM_MISMATCH")
+	})
+}
+
+type mockRefreshAuthenticator struct {
+	mockAuthenticator
+	refreshPrincipal Principal
+	refreshErr       error
+}
+
+func (m *mockRefreshAuthenticator) AuthenticateRequest(c *gin.Context) (Principal, error) {
+	return m.Authenticate(c.Request.Context(), "tok")
+}
+
+func (m *mockRefreshAuthenticator) RefreshFromCookie(_ *gin.Context) (Principal, error) {
+	return m.refreshPrincipal, m.refreshErr
+}
+
+type mockAuthorizer struct {
+	permAllowed bool
+	permErr     error
+}
+
+func (m *mockAuthorizer) HasRole(_ context.Context, p Principal, role string) (bool, error) {
+	return p.HasRole(role), nil
+}
+
+func (m *mockAuthorizer) HasPermission(_ context.Context, _ Principal, _ string) (bool, error) {
+	return m.permAllowed, m.permErr
 }

@@ -6,7 +6,9 @@ CREATE TABLE IF NOT EXISTS realm_origins (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT ck_realm_origins_origin_format CHECK (
         origin = lower(btrim(origin))
-        AND origin ~ '^https?://[^/]+$'
+        AND origin ~ '^https?://[^/?#@[:space:]]+$'
+        AND origin !~ '^http://.+:80$'
+        AND origin !~ '^https://.+:443$'
     ),
     CONSTRAINT ck_realm_origins_realm_nonempty CHECK (btrim(realm) <> '')
 );
@@ -24,6 +26,9 @@ BEGIN
         RAISE EXCEPTION 'realm_origins is read-only; set LOCAL app.allow_realm_origins_write = ''on'' in an admin transaction to modify rows'
             USING ERRCODE = '25006';
     END IF;
+    IF TG_OP = 'TRUNCATE' THEN
+        RETURN NULL;
+    END IF;
     IF TG_OP = 'DELETE' THEN
         RETURN OLD;
     END IF;
@@ -36,4 +41,10 @@ DROP TRIGGER IF EXISTS trg_realm_origins_readonly ON realm_origins;
 CREATE TRIGGER trg_realm_origins_readonly
     BEFORE INSERT OR UPDATE OR DELETE ON realm_origins
     FOR EACH ROW
+    EXECUTE FUNCTION prevent_realm_origins_mutation();
+
+DROP TRIGGER IF EXISTS trg_realm_origins_readonly_truncate ON realm_origins;
+CREATE TRIGGER trg_realm_origins_readonly_truncate
+    BEFORE TRUNCATE ON realm_origins
+    FOR EACH STATEMENT
     EXECUTE FUNCTION prevent_realm_origins_mutation();

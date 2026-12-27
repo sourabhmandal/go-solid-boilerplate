@@ -2,7 +2,6 @@ package keycloak
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -15,7 +14,7 @@ import (
 )
 
 // ErrRealmMismatch indicates that a request's origin-resolved realm conflicts with the token or principal realm.
-var ErrRealmMismatch = errors.New("keycloak realm mismatch between origin and token")
+var ErrRealmMismatch = security.ErrRealmMismatch
 
 // ServiceAccountProvider manages Keycloak Service Account authentication (OAuth2 Client Credentials Grant)
 // per realm using credentials from KEYCLOAK_SERVICE_ACCOUNTS or service-accounts.json.

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+	"golang.org/x/net/publicsuffix"
 )
 
 // DBPoolConfig holds validated PostgreSQL connection pool limits.
@@ -227,7 +229,7 @@ func (c *Config) CookieDomain() string {
 }
 
 // CookieDomainForFrontend computes the shared parent domain between frontendURL and BackendBaseURL
-// (returning empty string when domains do not share a parent domain or either host is localhost/127.0.0.1).
+// (returning empty string when domains do not share a registrable eTLD+1 parent domain or either host is localhost/IP).
 func (c *Config) CookieDomainForFrontend(frontendURL string) string {
 	if c == nil {
 		return ""
@@ -237,18 +239,26 @@ func (c *Config) CookieDomainForFrontend(frontendURL string) string {
 	if err1 != nil || err2 != nil {
 		return ""
 	}
-	frontHost := strings.ToLower(frontURL.Hostname())
-	backHost := strings.ToLower(backURL.Hostname())
+	frontHost := strings.TrimSuffix(strings.ToLower(frontURL.Hostname()), ".")
+	backHost := strings.TrimSuffix(strings.ToLower(backURL.Hostname()), ".")
 	if frontHost == "" || backHost == "" {
 		return ""
 	}
 
-	if isLocalhostHost(frontHost) || isLocalhostHost(backHost) {
+	if isLocalhostHost(frontHost) || isLocalhostHost(backHost) ||
+		net.ParseIP(frontHost) != nil || net.ParseIP(backHost) != nil {
+		return ""
+	}
+
+	frontETLD1, errFront := publicsuffix.EffectiveTLDPlusOne(frontHost)
+	backETLD1, errBack := publicsuffix.EffectiveTLDPlusOne(backHost)
+	if errFront != nil || errBack != nil || frontETLD1 == "" || !strings.EqualFold(frontETLD1, backETLD1) {
 		return ""
 	}
 
 	frontParts := strings.Split(frontHost, ".")
 	backParts := strings.Split(backHost, ".")
+	etldParts := strings.Split(frontETLD1, ".")
 
 	i := len(frontParts) - 1
 	j := len(backParts) - 1
@@ -263,7 +273,7 @@ func (c *Config) CookieDomainForFrontend(frontendURL string) string {
 		j--
 	}
 
-	if len(commonParts) >= 2 {
+	if len(commonParts) >= len(etldParts) {
 		return "." + strings.Join(commonParts, ".")
 	}
 

@@ -122,15 +122,31 @@ func writeStateCookie(c *gin.Context, cfg *config.Config, value string, frontend
 	)
 }
 
+func readAllStateCookieParts(c *gin.Context) []string {
+	if c == nil || c.Request == nil {
+		return nil
+	}
+	var parts []string
+	for _, ck := range c.Request.Cookies() {
+		if ck == nil || ck.Name != config.CookieAuthState || strings.TrimSpace(ck.Value) == "" {
+			continue
+		}
+		for _, part := range strings.Split(ck.Value, authStateSeparator) {
+			if part != "" {
+				parts = append(parts, part)
+			}
+		}
+	}
+	return parts
+}
+
 // SetStateCookie sets or appends encryptedState to the temporary OAuth2/PKCE state cookie,
 // retaining up to maxPendingStates entries so concurrent logins across tabs do not clobber one another.
 func SetStateCookie(c *gin.Context, cfg *config.Config, encryptedState string, frontendOriginOverride ...string) {
 	states := make([]string, 0, maxPendingStates)
-	if existing, err := c.Cookie(config.CookieAuthState); err == nil && existing != "" {
-		for _, part := range strings.Split(existing, authStateSeparator) {
-			if part != "" && part != encryptedState {
-				states = append(states, part)
-			}
+	for _, part := range readAllStateCookieParts(c) {
+		if part != encryptedState {
+			states = append(states, part)
 		}
 	}
 	if len(states) >= maxPendingStates {
@@ -141,25 +157,21 @@ func SetStateCookie(c *gin.Context, cfg *config.Config, encryptedState string, f
 	writeStateCookie(c, cfg, strings.Join(states, authStateSeparator), frontendOriginOverride...)
 }
 
-// ConsumeStateCookie verifies stateParam against the kc_auth_state cookie using constant-time comparison.
+// ConsumeStateCookie verifies stateParam against all kc_auth_state cookies using constant-time comparison.
 // When matched, only the matched entry is consumed (clearing the cookie if no other pending logins remain).
 // When unmatched, the cookie is left untouched so stale or forged callbacks cannot break an active login.
 func ConsumeStateCookie(c *gin.Context, cfg *config.Config, stateParam string, frontendOriginOverride ...string) bool {
 	if stateParam == "" {
 		return false
 	}
-	cookieState, err := c.Cookie(config.CookieAuthState)
-	if err != nil || cookieState == "" {
+	parts := readAllStateCookieParts(c)
+	if len(parts) == 0 {
 		return false
 	}
 
-	parts := strings.Split(cookieState, authStateSeparator)
 	remaining := make([]string, 0, len(parts))
 	matched := false
 	for _, part := range parts {
-		if part == "" {
-			continue
-		}
 		if !matched && subtle.ConstantTimeCompare([]byte(stateParam), []byte(part)) == 1 {
 			matched = true
 			continue

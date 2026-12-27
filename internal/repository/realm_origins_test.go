@@ -62,6 +62,8 @@ func TestRealmOriginsReadOnlyQuerierAndSchemaParity(t *testing.T) {
 		"ix_realm_origins_active_realm",
 		"prevent_realm_origins_mutation()",
 		"trg_realm_origins_readonly",
+		"trg_realm_origins_readonly_truncate",
+		"BEFORE TRUNCATE ON realm_origins",
 		"app.allow_realm_origins_write",
 	} {
 		if !strings.Contains(string(migrationSQL), requiredFragment) {
