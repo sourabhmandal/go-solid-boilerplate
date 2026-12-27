@@ -110,12 +110,9 @@ Multiple separate frontend origins can call one shared Go backend API, with each
 
 - **Origin-strict for browsers:** `RealmResolver` caches active `origin -> realm` rows from `realm_origins` (60s TTL), dynamically allows mapped origins in CORS, rejects unmapped origins (`403 ORIGIN_NOT_ALLOWED`), blocks cross-realm token replay (`403 REALM_MISMATCH`), and uses host-only `SameSite=None; Secure` cookies when frontend and backend live on separate root domains.
 - **Bearer JWT fallback for non-browser clients:** Requests without `Origin`/`Referer` headers (CLI, `curl`, server-to-server) fall back to the verified `Authorization: Bearer <jwt>` `iss` realm.
-- **Read-only at runtime:** The Go application exposes zero write queries/endpoints on `realm_origins`, and a PostgreSQL trigger (`trg_realm_origins_readonly`) blocks mutations unless `app.allow_realm_origins_write = 'on'` is set in an admin SQL transaction:
+- **Read-only from the application:** The Go application exposes zero write queries (`sqlc` only generates `ListActiveRealmOrigins`) and zero mutation endpoints on `realm_origins`; developers/operators manage rows directly in PostgreSQL:
 
 ```sql
-BEGIN;
-SET LOCAL app.allow_realm_origins_write = 'on';
-
 INSERT INTO realm_origins (origin, realm, is_active)
 VALUES
     ('http://localhost:3000', 'template', TRUE),
@@ -123,8 +120,8 @@ VALUES
     ('https://app-b.example.org', 'tenant-b', TRUE)
 ON CONFLICT (origin) DO UPDATE
     SET realm = EXCLUDED.realm,
-        is_active = EXCLUDED.is_active;
-COMMIT;
+        is_active = EXCLUDED.is_active,
+        updated_at = now();
 ```
 
 ---

@@ -19,35 +19,3 @@ CREATE TABLE IF NOT EXISTS realm_origins (
 CREATE INDEX IF NOT EXISTS ix_realm_origins_active_realm
     ON realm_origins (realm)
     WHERE is_active = TRUE;
-
-CREATE OR REPLACE FUNCTION prevent_realm_origins_mutation()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-AS $$
-BEGIN
-    IF coalesce(current_setting('app.allow_realm_origins_write', TRUE), '') <> 'on' THEN
-        RAISE EXCEPTION 'realm_origins is read-only; set LOCAL app.allow_realm_origins_write = ''on'' in an admin transaction to modify rows'
-            USING ERRCODE = '25006';
-    END IF;
-    IF TG_OP = 'TRUNCATE' THEN
-        RETURN NULL;
-    END IF;
-    IF TG_OP = 'DELETE' THEN
-        RETURN OLD;
-    END IF;
-    NEW.updated_at := now();
-    RETURN NEW;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS trg_realm_origins_readonly ON realm_origins;
-CREATE TRIGGER trg_realm_origins_readonly
-    BEFORE INSERT OR UPDATE OR DELETE ON realm_origins
-    FOR EACH ROW
-    EXECUTE FUNCTION prevent_realm_origins_mutation();
-
-DROP TRIGGER IF EXISTS trg_realm_origins_readonly_truncate ON realm_origins;
-CREATE TRIGGER trg_realm_origins_readonly_truncate
-    BEFORE TRUNCATE ON realm_origins
-    FOR EACH STATEMENT
-    EXECUTE FUNCTION prevent_realm_origins_mutation();

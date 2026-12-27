@@ -73,16 +73,24 @@ func TestRealmOriginsReadOnlyQuerierAndSchemaParity(t *testing.T) {
 		t.Error("expected internal/repository/audit_logs.sql.go to be removed")
 	}
 
+	for _, forbiddenFragment := range []string{
+		"prevent_realm_origins_mutation",
+		"trg_realm_origins_readonly",
+		"app.allow_realm_origins_write",
+	} {
+		if strings.Contains(string(migrationSQL), forbiddenFragment) {
+			t.Errorf("expected migration 000001_init.up.sql not to contain DB write-block trigger %q", forbiddenFragment)
+		}
+		if strings.Contains(string(schemaSQL), forbiddenFragment) {
+			t.Errorf("expected pkg/schema/schema.sql not to contain DB write-block trigger %q", forbiddenFragment)
+		}
+	}
+
 	for _, requiredFragment := range []string{
 		"CREATE TABLE IF NOT EXISTS realm_origins",
 		"ck_realm_origins_origin_format",
 		"ck_realm_origins_realm_nonempty",
 		"ix_realm_origins_active_realm",
-		"prevent_realm_origins_mutation()",
-		"trg_realm_origins_readonly",
-		"trg_realm_origins_readonly_truncate",
-		"BEFORE TRUNCATE ON realm_origins",
-		"app.allow_realm_origins_write",
 	} {
 		if !strings.Contains(string(migrationSQL), requiredFragment) {
 			t.Errorf("migration 000001_init.up.sql missing %q", requiredFragment)
