@@ -119,6 +119,10 @@ func (m *Middleware) RequireAuth() gin.HandlerFunc {
 			return
 		}
 
+		if !enforceOriginRealmMatch(c, principal) {
+			return
+		}
+
 		SetPrincipalInGin(c, principal)
 		c.Next()
 	}
@@ -126,15 +130,36 @@ func (m *Middleware) RequireAuth() gin.HandlerFunc {
 
 // CheckAuth attempts to authenticate the caller if credentials are present,
 // injecting the Principal into the request context without aborting unauthenticated requests.
+// If an authenticated token belongs to a different realm than the origin-resolved realm, it rejects with 403 REALM_MISMATCH.
 func (m *Middleware) CheckAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if m != nil && m.Authenticator != nil {
 			if principal, err := m.authenticateGin(c); err == nil && principal.IsAuthenticated() {
+				if !enforceOriginRealmMatch(c, principal) {
+					return
+				}
 				SetPrincipalInGin(c, principal)
 			}
 		}
 		c.Next()
 	}
+}
+
+func enforceOriginRealmMatch(c *gin.Context, principal Principal) bool {
+	if c == nil || c.Request == nil {
+		return true
+	}
+	resolvedRealm, hasResolvedRealm := RealmFromContext(c.Request.Context())
+	principalRealm := strings.TrimSpace(principal.Realm)
+	if hasResolvedRealm && principalRealm != "" && !strings.EqualFold(resolvedRealm, principalRealm) {
+		core.RespondWithAppError(c, core.NewAppError(
+			"REALM_MISMATCH",
+			http.StatusForbidden,
+			"Authenticated token realm does not match origin realm",
+		))
+		return false
+	}
+	return true
 }
 
 // RequireRole enforces that the authenticated Principal holds at least one of the specified roles.
