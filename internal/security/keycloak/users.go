@@ -592,7 +592,7 @@ func MapKeycloakUserToDetail(u *gocloak.User) UserDetailResponse {
 		role = attrRole
 	}
 	if role == "" {
-		role = "USER"
+		role = "GUEST"
 	}
 	if len(assignedRoles) == 0 {
 		assignedRoles = []string{role}

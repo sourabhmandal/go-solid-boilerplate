@@ -17,6 +17,7 @@ import (
 	"go-backend-template/internal/config"
 	"go-backend-template/internal/security"
 
+	"github.com/Nerzal/gocloak/v13"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-gonic/gin"
 )
@@ -257,5 +258,21 @@ func TestMiddlewareRefreshOnUMAInvalidGrant(t *testing.T) {
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 after transparent cookie refresh, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestMapKeycloakUserToDetailDefaultsToGuest(t *testing.T) {
+	systemRoles := []string{"default-roles-template", "offline_access", "uma_authorization"}
+	mapped := MapKeycloakUserToDetail(&gocloak.User{
+		ID:         gocloak.StringP("u-guest"),
+		Username:   gocloak.StringP("guestuser"),
+		Email:      gocloak.StringP("guest@example.com"),
+		RealmRoles: &systemRoles,
+	})
+	if mapped.Role != "GUEST" {
+		t.Fatalf("expected default fallback role GUEST, got %q", mapped.Role)
+	}
+	if len(mapped.Roles) != 1 || mapped.Roles[0] != "GUEST" {
+		t.Fatalf("expected Roles [GUEST], got %v", mapped.Roles)
 	}
 }

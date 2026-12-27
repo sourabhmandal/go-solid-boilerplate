@@ -52,20 +52,13 @@ type cachedUserMeta struct {
 	expiresAt time.Time
 }
 
-// Option configures optional dependencies on Provider (such as custom KeySet or GoCloak client in tests).
+// Option configures optional dependencies on Provider (such as custom KeySet in tests).
 type Option func(*Provider)
 
 // WithKeySet overrides the remote JWKS KeySet with a custom oidc.KeySet.
 func WithKeySet(ks oidc.KeySet) Option {
 	return func(p *Provider) {
 		p.keySet = ks
-	}
-}
-
-// WithGoCloakClient overrides the GoCloak client instance.
-func WithGoCloakClient(client *gocloak.GoCloak) Option {
-	return func(p *Provider) {
-		p.gocloakClient = client
 	}
 }
 
@@ -124,26 +117,6 @@ func NewProvider(cfg *config.Config, opts ...Option) *Provider {
 	p.serviceAccount = NewServiceAccountManager(cfg, p.gocloakClient)
 
 	return p
-}
-
-// Config returns the application configuration associated with the Provider.
-func (p *Provider) Config() *config.Config {
-	return p.cfg
-}
-
-// GoCloakClient returns the underlying GoCloak client.
-func (p *Provider) GoCloakClient() *gocloak.GoCloak {
-	return p.gocloakClient
-}
-
-// Verifier returns the JWKS token verifier.
-func (p *Provider) Verifier() *Verifier {
-	return p.verifier
-}
-
-// ServiceAccount returns the Keycloak ServiceAccountProvider for M2M and Admin API operations.
-func (p *Provider) ServiceAccount() ServiceAccountProvider {
-	return p.serviceAccount
 }
 
 func (p *Provider) resolveRealmAndCredentials(ctx context.Context, tokens ...string) (string, config.ServiceAccountCredential, error) {

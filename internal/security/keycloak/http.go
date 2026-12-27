@@ -161,7 +161,7 @@ func (h *handler) Callback(c *gin.Context) {
 	}
 
 	authState := AuthState{
-		ReturnTo:    h.cfg.FrontendBaseURL,
+		ReturnTo:    defaultPostLoginURL(h.cfg.FrontendBaseURL),
 		RedirectURI: h.cfg.KeycloakRedirectURI(),
 	}
 	decrypted, err := DecryptAESGCM(stateParam, h.stateKey)
@@ -447,23 +447,29 @@ func (h *handler) RefreshToken(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func sanitizeReturnTo(raw, frontendBaseURL string) string {
-	fallback := strings.TrimSpace(frontendBaseURL)
-	if fallback == "" {
-		fallback = "/"
+func defaultPostLoginURL(frontendBaseURL string) string {
+	base := strings.TrimRight(strings.TrimSpace(frontendBaseURL), "/")
+	if base == "" {
+		return "/home"
 	}
+	return base + "/home"
+}
+
+func sanitizeReturnTo(raw, frontendBaseURL string) string {
+	base := strings.TrimRight(strings.TrimSpace(frontendBaseURL), "/")
+	fallback := defaultPostLoginURL(frontendBaseURL)
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return fallback
 	}
 	if strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "//") && !strings.HasPrefix(trimmed, "/\\") {
-		if strings.TrimRight(fallback, "/") != "" && fallback != "/" {
-			return strings.TrimRight(fallback, "/") + trimmed
+		if base != "" {
+			return base + trimmed
 		}
 		return trimmed
 	}
 	parsedTarget, err1 := url.Parse(trimmed)
-	parsedBase, err2 := url.Parse(fallback)
+	parsedBase, err2 := url.Parse(base)
 	if err1 == nil && err2 == nil &&
 		parsedTarget.Scheme != "" &&
 		strings.EqualFold(parsedTarget.Scheme, parsedBase.Scheme) &&
