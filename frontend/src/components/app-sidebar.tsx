@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { HomeIcon, UsersIcon } from "lucide-react";
+import { CloudIcon, HomeIcon, UsersIcon } from "lucide-react";
 import { NavMain, type NavMainItem } from "@/components/nav-main";
 import { NavUser } from "@/components/nav-user";
 import {
@@ -11,7 +11,11 @@ import {
   SidebarHeader,
   SidebarRail,
 } from "@/components/ui/sidebar";
-import { HOME_PAGE_ROUTE, USERS_PAGE_ROUTE } from "@/routes";
+import {
+  AWS_ACCOUNTS_PAGE_ROUTE,
+  HOME_PAGE_ROUTE,
+  USERS_PAGE_ROUTE,
+} from "@/routes";
 
 /**
  * Navigation items gated strictly by backend GET /api/config flags.
@@ -29,6 +33,12 @@ const NAV_MAIN_ITEMS: NavMainItem[] = [
     url: USERS_PAGE_ROUTE,
     icon: <UsersIcon />,
     configKey: "sidebar_nav_users",
+  },
+  {
+    title: "AWS Accounts",
+    url: AWS_ACCOUNTS_PAGE_ROUTE,
+    icon: <CloudIcon />,
+    configKey: "sidebar_nav_aws_accounts",
   },
 ];
 

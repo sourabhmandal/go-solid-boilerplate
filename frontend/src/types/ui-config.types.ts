@@ -12,6 +12,9 @@ export const knownUIConfigKeySchema = z.enum([
   "user_edit",
   "user_edit_role",
   "user_delete",
+  "sidebar_nav_aws_accounts",
+  "aws_view_accounts",
+  "aws_manage_accounts",
 ]);
 export type KnownUIConfigKey = z.infer<typeof knownUIConfigKeySchema>;
 

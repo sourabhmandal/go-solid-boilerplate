@@ -2,6 +2,8 @@
 export const LANDING_PAGE_ROUTE = "/";
 export const HOME_PAGE_ROUTE = "/home";
 export const USERS_PAGE_ROUTE = "/users";
+export const AWS_ACCOUNTS_PAGE_ROUTE = "/aws-accounts";
+export const AWS_CONNECT_PAGE_ROUTE = "/aws-accounts/connect";
 
 /**
  * Page routes accessible without an active session.
@@ -38,6 +40,14 @@ export const API_USER_BY_ID_ROUTE = (userId: string) =>
   `${API_USERS_ROUTE}/${encodeURIComponent(userId)}`;
 export const API_USER_ROLE_ROUTE = (userId: string) =>
   `${API_USERS_ROUTE}/${encodeURIComponent(userId)}/role`;
+
+// Backend AWS Onboarding & Coverage Routes
+export const API_AWS_ONBOARDING_ROUTE = "/api/aws/onboarding";
+export const API_AWS_ACCOUNTS_ROUTE = "/api/aws/accounts";
+export const API_AWS_CONNECTIONS_ROUTE = "/api/aws/connections";
+export const API_AWS_CHECKS_ROUTE = "/api/aws/checks";
+export const API_AWS_CONNECTION_BY_ID_ROUTE = (id: string) =>
+  `${API_AWS_CONNECTIONS_ROUTE}/${encodeURIComponent(id)}`;
 
 /**
  * Returns the configured backend origin without trailing slashes.
