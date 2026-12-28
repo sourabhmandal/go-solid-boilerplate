@@ -322,6 +322,10 @@ func TestListAccounts_InterruptedAndChecking(t *testing.T) {
 	now := time.Now().UTC()
 
 	covBytes, _ := json.Marshal(AccountCoverage{Verdict: VerdictReady})
+	connCovBytes, _ := json.Marshal(ConnectionCoverage{
+		CostServices: []PermissionResult{{Key: "ce", Action: "ce:GetCostAndUsage", ProbeResult: ProbeResult{Status: StatusOK}}},
+		CheckedAt:    now,
+	})
 
 	store.mu.Lock()
 	store.connections[staleID] = &repository.AwsConnection{
@@ -329,6 +333,7 @@ func TestListAccounts_InterruptedAndChecking(t *testing.T) {
 		Realm:          "acme",
 		Kind:           "single",
 		RootAccountID:  "111111111111",
+		Coverage:       connCovBytes,
 		CheckStartedAt: pgtype.Timestamptz{Time: now.Add(-16 * time.Minute), Valid: true},
 		CreatedAt:      pgtype.Timestamptz{Time: now, Valid: true},
 	}
@@ -386,5 +391,55 @@ func TestListAccounts_InterruptedAndChecking(t *testing.T) {
 	}
 	if got := byAccID["333333333333"]; got.Verdict != VerdictReady || got.Interrupted {
 		t.Fatalf("expected covered account to have verdict=ready interrupted=false, got verdict=%q interrupted=%v", got.Verdict, got.Interrupted)
+	}
+
+	var foundStaleConn bool
+	for _, c := range resp.Connections {
+		if c.ID == staleID {
+			foundStaleConn = true
+			if len(c.CostServices) != 1 || c.CostServices[0].Key != "ce" || c.CostServices[0].Status != StatusOK {
+				t.Fatalf("expected cost_services [{ce ok}], got %+v", c.CostServices)
+			}
+		}
+	}
+	if !foundStaleConn {
+		t.Fatalf("expected stale connection %s in response", staleID)
+	}
+}
+
+func TestRecheck_SingleAccountForwarded(t *testing.T) {
+	store := newFakeStore()
+	runner := &fakeRunner{}
+	svc := newTestService(store, runner)
+
+	conn, appErr := svc.CreateConnection(context.Background(), "acme", CreateConnectionRequestDTO{
+		Kind:          "single",
+		RootAccountID: "123456789012",
+	})
+	if appErr != nil {
+		t.Fatalf("unexpected error: %v", appErr)
+	}
+	_ = store.ReleaseAWSConnection(context.Background(), conn.ID)
+	runner.calls = nil
+
+	if err := svc.Recheck(context.Background(), "acme", RecheckRequestDTO{AccountID: "1234-5678-9012"}); err != nil {
+		t.Fatalf("unexpected recheck error: %v", err)
+	}
+	if len(runner.calls) != 1 {
+		t.Fatalf("expected 1 runner call, got %d", len(runner.calls))
+	}
+	if runner.calls[0].onlyAccountID != "123456789012" {
+		t.Fatalf("expected onlyAccountID 123456789012, got %q", runner.calls[0].onlyAccountID)
+	}
+}
+
+func TestRecheck_NoConnectionsNotFound(t *testing.T) {
+	store := newFakeStore()
+	runner := &fakeRunner{}
+	svc := newTestService(store, runner)
+
+	err := svc.Recheck(context.Background(), "acme", RecheckRequestDTO{})
+	if err == nil || err.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 not found when no connections exist, got %v", err)
 	}
 }

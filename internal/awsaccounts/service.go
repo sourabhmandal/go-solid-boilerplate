@@ -346,8 +346,13 @@ func isUniqueViolation(err error) bool {
 
 func toConnectionDTO(c *repository.AwsConnection, checking bool) ConnectionDTO {
 	var costServices []PermissionResult
-	if len(c.Coverage) > 0 {
-		_ = json.Unmarshal(c.Coverage, &costServices)
+	if len(c.Coverage) > 0 && string(c.Coverage) != "null" {
+		var cov ConnectionCoverage
+		if err := json.Unmarshal(c.Coverage, &cov); err != nil {
+			slog.Warn("failed to unmarshal connection coverage", "connection_id", c.ID, "error", err)
+		} else {
+			costServices = cov.CostServices
+		}
 	}
 	if costServices == nil {
 		costServices = []PermissionResult{}
