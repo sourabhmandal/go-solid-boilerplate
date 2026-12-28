@@ -26,7 +26,10 @@ function AwsAccountsContent() {
   const { isAllowed: canManage } = useUIConfig("aws_manage_accounts");
   const { data, isLoading, error } = useGetAwsAccounts(undefined, {
     refetchInterval: (q) =>
-      isAnyChecking(q.state.data?.accounts ?? []) ? 3000 : false,
+      isAnyChecking(q.state.data?.accounts ?? []) ||
+      (q.state.data?.connections ?? []).some((c) => c.checking)
+        ? 3000
+        : false,
   });
   const recheckMutation = useRecheckAws();
   const deleteMutation = useDeleteAwsConnection();

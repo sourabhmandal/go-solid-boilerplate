@@ -125,7 +125,7 @@ export function CoverageTable({
                     {coverage ? coverage.role.status : "—"}
                   </TableCell>
                   <TableCell className="text-sm">
-                    {regionSummary ? (
+                    {regionSummary && regionSummary.enabled > 0 ? (
                       <div className="space-y-0.5">
                         <div>
                           {regionSummary.ok}/{regionSummary.enabled}
@@ -146,7 +146,7 @@ export function CoverageTable({
                     )}
                   </TableCell>
                   <TableCell className="text-sm">
-                    {!coverage ? (
+                    {!coverage || coverage.permissions.length === 0 ? (
                       "—"
                     ) : missingPerms.length === 0 ? (
                       <span className="text-emerald-600 dark:text-emerald-400">
