@@ -6,10 +6,29 @@ package repository
 
 import (
 	"context"
+
+	"github.com/google/uuid"
 )
 
 type Querier interface {
+	ClaimAWSConnections(ctx context.Context, arg *ClaimAWSConnectionsParams) ([]uuid.UUID, error)
+	CreateAWSConnection(ctx context.Context, arg *CreateAWSConnectionParams) (*AwsConnection, error)
+	DeleteAWSAccountsNotListed(ctx context.Context, arg *DeleteAWSAccountsNotListedParams) error
+	DeleteAWSConnection(ctx context.Context, arg *DeleteAWSConnectionParams) (uuid.UUID, error)
+	EnsureAWSWorkspace(ctx context.Context, arg *EnsureAWSWorkspaceParams) (*EnsureAWSWorkspaceRow, error)
+	GetAWSAccountByAccountID(ctx context.Context, arg *GetAWSAccountByAccountIDParams) (*AwsAccount, error)
+	GetAWSConnection(ctx context.Context, arg *GetAWSConnectionParams) (*AwsConnection, error)
+	GetAWSWorkspace(ctx context.Context, realm string) (*AwsWorkspace, error)
+	IsAWSAccountIDTaken(ctx context.Context, arg *IsAWSAccountIDTakenParams) (*bool, error)
+	ListAWSAccounts(ctx context.Context, realm string) ([]*AwsAccount, error)
+	ListAWSAccountsByConnection(ctx context.Context, connectionID uuid.UUID) ([]*AwsAccount, error)
+	ListAWSConnections(ctx context.Context, realm string) ([]*AwsConnection, error)
 	ListActiveRealmOrigins(ctx context.Context) ([]*ListActiveRealmOriginsRow, error)
+	MarkAWSAccountsChecking(ctx context.Context, arg *MarkAWSAccountsCheckingParams) error
+	ReleaseAWSConnection(ctx context.Context, id uuid.UUID) error
+	SaveAWSAccountResult(ctx context.Context, arg *SaveAWSAccountResultParams) error
+	SaveAWSConnectionCoverage(ctx context.Context, arg *SaveAWSConnectionCoverageParams) error
+	UpsertAWSAccount(ctx context.Context, arg *UpsertAWSAccountParams) error
 }
 
 var _ Querier = (*Queries)(nil)

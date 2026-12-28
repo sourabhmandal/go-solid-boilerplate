@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -257,5 +258,90 @@ func TestCookiePolicyForOrigin(t *testing.T) {
 	}
 	if gotDomain := cfgIP.CookieDomain(); gotDomain != "" {
 		t.Errorf("expected empty CookieDomain for IPv4 literal, got %q", gotDomain)
+	}
+}
+
+func TestParseAWSOnboardingConfig(t *testing.T) {
+	tests := []struct {
+		name        string
+		arn         string
+		templateURL string
+		want        AWSOnboardingConfig
+		wantErrPart string
+	}{
+		{
+			name:        "valid role ARN and https URL with whitespace trimmed",
+			arn:         "  arn:aws:iam::123456789012:role/kumolens-scanner  ",
+			templateURL: "  https://bucket.s3.amazonaws.com/v1/kumolens-readonly-role.yaml  ",
+			want: AWSOnboardingConfig{
+				ScannerPrincipalARN: "arn:aws:iam::123456789012:role/kumolens-scanner",
+				TemplateURL:         "https://bucket.s3.amazonaws.com/v1/kumolens-readonly-role.yaml",
+			},
+		},
+		{
+			name:        "valid user ARN",
+			arn:         "arn:aws:iam::123456789012:user/scanner",
+			templateURL: "https://bucket.s3.amazonaws.com/v1/kumolens-readonly-role.yaml",
+			want: AWSOnboardingConfig{
+				ScannerPrincipalARN: "arn:aws:iam::123456789012:user/scanner",
+				TemplateURL:         "https://bucket.s3.amazonaws.com/v1/kumolens-readonly-role.yaml",
+			},
+		},
+		{
+			name:        "empty ARN",
+			arn:         "   ",
+			templateURL: "https://bucket.s3.amazonaws.com/v1/kumolens-readonly-role.yaml",
+			wantErrPart: "AWS_SCANNER_PRINCIPAL_ARN is required",
+		},
+		{
+			name:        "empty URL",
+			arn:         "arn:aws:iam::123456789012:role/kumolens-scanner",
+			templateURL: "",
+			wantErrPart: "AWS_ONBOARDING_TEMPLATE_URL is required",
+		},
+		{
+			name:        "invalid ARN account id length",
+			arn:         "arn:aws:iam::12345:role/x",
+			templateURL: "https://bucket.s3.amazonaws.com/v1/kumolens-readonly-role.yaml",
+			wantErrPart: "AWS_SCANNER_PRINCIPAL_ARN",
+		},
+		{
+			name:        "non-https URL",
+			arn:         "arn:aws:iam::123456789012:role/kumolens-scanner",
+			templateURL: "http://bucket.s3.amazonaws.com/v1/kumolens-readonly-role.yaml",
+			wantErrPart: "AWS_ONBOARDING_TEMPLATE_URL",
+		},
+		{
+			name:        "https URL without host",
+			arn:         "arn:aws:iam::123456789012:role/kumolens-scanner",
+			templateURL: "https:///v1/kumolens-readonly-role.yaml",
+			wantErrPart: "AWS_ONBOARDING_TEMPLATE_URL",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateTestEnv(t)
+			t.Setenv("AWS_SCANNER_PRINCIPAL_ARN", tc.arn)
+			t.Setenv("AWS_ONBOARDING_TEMPLATE_URL", tc.templateURL)
+
+			cfg := LoadConfig("local")
+			got, err := cfg.ParseAWSOnboardingConfig()
+			if tc.wantErrPart != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tc.wantErrPart)
+				}
+				if !strings.Contains(err.Error(), tc.wantErrPart) {
+					t.Fatalf("expected error containing %q, got %q", tc.wantErrPart, err.Error())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

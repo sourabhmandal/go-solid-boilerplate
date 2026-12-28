@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,14 @@ type DBPoolConfig struct {
 	MaxConnIdleTime time.Duration
 	MaxConnLifetime time.Duration
 }
+
+// AWSOnboardingConfig holds validated AWS onboarding environment settings.
+type AWSOnboardingConfig struct {
+	ScannerPrincipalARN string
+	TemplateURL         string
+}
+
+var awsPrincipalARNPattern = regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:(role|user)/.+$`)
 
 // Config holds all runtime configuration loaded from environment variables and .env files.
 type Config struct {
@@ -47,6 +56,8 @@ type Config struct {
 	OtelServiceName          string
 	OtelSDKDisabled          bool
 	OtelExporterOTLPEndpoint string
+	AWSScannerPrincipalARN   string
+	AWSOnboardingTemplateURL string
 }
 
 // Version can be injected at build time via -ldflags="-X 'go-backend-template/internal/config.Version=x.y.z'".
@@ -177,6 +188,9 @@ func LoadConfig(envOverride ...string) *Config {
 	otelSDKDisabled := getEnvBool("OTEL_SDK_DISABLED", true)
 	otelExporterOTLPEndpoint := strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
 
+	awsScannerPrincipalARN := getEnv("AWS_SCANNER_PRINCIPAL_ARN", "")
+	awsOnboardingTemplateURL := getEnv("AWS_ONBOARDING_TEMPLATE_URL", "")
+
 	frontendBaseURL := NormalizeURL(os.Getenv("FRONTEND_BASE_URL"))
 	backendBaseURL := NormalizeURL(os.Getenv("BACKEND_BASE_URL"))
 	corsAllowedOrigins := parseCSVEnv("CORS_ALLOWED_ORIGINS")
@@ -216,6 +230,8 @@ func LoadConfig(envOverride ...string) *Config {
 		OtelServiceName:          otelServiceName,
 		OtelSDKDisabled:          otelSDKDisabled,
 		OtelExporterOTLPEndpoint: otelExporterOTLPEndpoint,
+		AWSScannerPrincipalARN:   awsScannerPrincipalARN,
+		AWSOnboardingTemplateURL: awsOnboardingTemplateURL,
 	}
 }
 
@@ -358,5 +374,34 @@ func (c *Config) ParseDBPoolConfig() (DBPoolConfig, error) {
 		MinConns:        int32(minConns),
 		MaxConnIdleTime: maxConnIdleTime,
 		MaxConnLifetime: maxConnLifetime,
+	}, nil
+}
+
+// ParseAWSOnboardingConfig parses and validates required AWS onboarding environment settings without defaults.
+func (c *Config) ParseAWSOnboardingConfig() (AWSOnboardingConfig, error) {
+	if c == nil {
+		return AWSOnboardingConfig{}, fmt.Errorf("AWS_SCANNER_PRINCIPAL_ARN is required")
+	}
+
+	scannerPrincipalARN := strings.TrimSpace(c.AWSScannerPrincipalARN)
+	if scannerPrincipalARN == "" {
+		return AWSOnboardingConfig{}, fmt.Errorf("AWS_SCANNER_PRINCIPAL_ARN is required")
+	}
+	if !awsPrincipalARNPattern.MatchString(scannerPrincipalARN) {
+		return AWSOnboardingConfig{}, fmt.Errorf("AWS_SCANNER_PRINCIPAL_ARN must match arn:aws:iam::<12-digit-account>:(role|user)/<name>, got %q", scannerPrincipalARN)
+	}
+
+	templateURL := strings.TrimSpace(c.AWSOnboardingTemplateURL)
+	if templateURL == "" {
+		return AWSOnboardingConfig{}, fmt.Errorf("AWS_ONBOARDING_TEMPLATE_URL is required")
+	}
+	parsedURL, err := url.Parse(templateURL)
+	if err != nil || parsedURL.Scheme != "https" || parsedURL.Hostname() == "" {
+		return AWSOnboardingConfig{}, fmt.Errorf("AWS_ONBOARDING_TEMPLATE_URL must be an https URL with a host, got %q", templateURL)
+	}
+
+	return AWSOnboardingConfig{
+		ScannerPrincipalARN: scannerPrincipalARN,
+		TemplateURL:         templateURL,
 	}, nil
 }

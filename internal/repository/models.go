@@ -5,8 +5,41 @@
 package repository
 
 import (
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+type AwsAccount struct {
+	ID            uuid.UUID          `db:"id" json:"id"`
+	Realm         string             `db:"realm" json:"realm"`
+	ConnectionID  uuid.UUID          `db:"connection_id" json:"connection_id"`
+	AccountID     string             `db:"account_id" json:"account_id"`
+	AccountName   *string            `db:"account_name" json:"account_name"`
+	OrgStatus     *string            `db:"org_status" json:"org_status"`
+	CheckStatus   string             `db:"check_status" json:"check_status"`
+	Coverage      []byte             `db:"coverage" json:"coverage"`
+	LastCheckedAt pgtype.Timestamptz `db:"last_checked_at" json:"last_checked_at"`
+	CreatedAt     pgtype.Timestamptz `db:"created_at" json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `db:"updated_at" json:"updated_at"`
+}
+
+type AwsConnection struct {
+	ID             uuid.UUID          `db:"id" json:"id"`
+	Realm          string             `db:"realm" json:"realm"`
+	Kind           string             `db:"kind" json:"kind"`
+	RootAccountID  string             `db:"root_account_id" json:"root_account_id"`
+	Coverage       []byte             `db:"coverage" json:"coverage"`
+	CheckStartedAt pgtype.Timestamptz `db:"check_started_at" json:"check_started_at"`
+	CreatedAt      pgtype.Timestamptz `db:"created_at" json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `db:"updated_at" json:"updated_at"`
+}
+
+type AwsWorkspace struct {
+	Realm      string             `db:"realm" json:"realm"`
+	ExternalID string             `db:"external_id" json:"external_id"`
+	CreatedAt  pgtype.Timestamptz `db:"created_at" json:"created_at"`
+	UpdatedAt  pgtype.Timestamptz `db:"updated_at" json:"updated_at"`
+}
 
 type RealmOrigin struct {
 	Origin    string             `db:"origin" json:"origin"`
