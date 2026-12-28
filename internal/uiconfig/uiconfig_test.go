@@ -59,3 +59,55 @@ func TestRegistryAndHandler(t *testing.T) {
 		t.Errorf("unexpected /api/config response: %+v", body)
 	}
 }
+
+func TestRequirePermission(t *testing.T) {
+	reg := NewRegistry()
+
+	reader := security.Principal{
+		UserID:      "u1",
+		Role:        "USER",
+		Permissions: []string{"aws_account#read"},
+	}
+	dev := security.Principal{
+		UserID: "u2",
+		Role:   "DEVELOPER",
+	}
+	guest := security.Principal{
+		UserID:      "u3",
+		Role:        "GUEST",
+		Permissions: []string{"aws_account#read"},
+	}
+	anon := security.Principal{}
+
+	readEval := RequirePermission("aws_account#read")
+	manageEval := RequirePermission("aws_account#manage")
+
+	if !readEval(context.Background(), reader) {
+		t.Errorf("expected reader to have aws_account#read")
+	}
+	if manageEval(context.Background(), reader) {
+		t.Errorf("expected reader NOT to have aws_account#manage")
+	}
+	if !readEval(context.Background(), dev) || !manageEval(context.Background(), dev) {
+		t.Errorf("expected DEVELOPER to bypass permission checks")
+	}
+	if readEval(context.Background(), guest) {
+		t.Errorf("expected GUEST to be denied")
+	}
+	if readEval(context.Background(), anon) {
+		t.Errorf("expected unauthenticated principal to be denied")
+	}
+
+	flags := reg.EvaluateAll(context.Background(), reader)
+	for _, key := range []string{"sidebar_nav_aws_accounts", "aws_view_accounts", "aws_manage_accounts"} {
+		if _, ok := flags[key]; !ok {
+			t.Errorf("expected EvaluateAll to contain %q", key)
+		}
+	}
+	if !flags["sidebar_nav_aws_accounts"] || !flags["aws_view_accounts"] {
+		t.Errorf("expected read flags to be true for reader: %+v", flags)
+	}
+	if flags["aws_manage_accounts"] {
+		t.Errorf("expected aws_manage_accounts to be false for reader: %+v", flags)
+	}
+}

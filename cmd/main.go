@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"go-backend-template/internal/awsaccounts"
 	"go-backend-template/internal/config"
 	"go-backend-template/internal/core"
 	"go-backend-template/internal/repository"
@@ -22,6 +23,7 @@ import (
 	"go-backend-template/pkg/database"
 	"go-backend-template/pkg/telemetry"
 
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
@@ -114,6 +116,18 @@ func main() {
 	// sqlc type-safe query repository (inject into your domain services)
 	queries := repository.New(pool)
 
+	awsOnboardingCfg, err := cfg.ParseAWSOnboardingConfig()
+	if err != nil {
+		log.Fatalf("Invalid AWS onboarding configuration: %v", err)
+	}
+	awsCfg, err := awsconfig.LoadDefaultConfig(context.Background())
+	if err != nil || awsCfg.Region == "" {
+		log.Fatalf("Failed to load AWS SDK config (region required): %v", err)
+	}
+	awsStore := awsaccounts.NewPgStore(pool)
+	awsService := awsaccounts.NewService(awsStore, awsaccounts.NewChecker(awsStore, awsaccounts.NewSDKAssumer(awsCfg)), awsOnboardingCfg)
+	awsHandler := awsaccounts.NewHandler(awsService)
+
 	realmResolver := security.NewRealmResolver(queries, cfg, 60*time.Second)
 	keycloakProvider := keycloak.NewProvider(cfg, keycloak.WithRealmResolver(realmResolver))
 	authHandler := keycloak.NewHandler(cfg, keycloakProvider)
@@ -130,6 +144,7 @@ func main() {
 		AuthHandler:    authHandler,
 		ConfigHandler:  configHandler,
 		HealthHandler:  healthHandler,
+		AWSHandler:     awsHandler,
 	})
 
 	server := &http.Server{

@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 
+	"go-backend-template/internal/awsaccounts"
 	"go-backend-template/internal/config"
 	"go-backend-template/internal/core"
 	"go-backend-template/internal/middleware"
@@ -22,6 +23,7 @@ type Dependencies struct {
 	AuthHandler    keycloak.Handler
 	ConfigHandler  uiconfig.Handler
 	HealthHandler  core.HealthHandler
+	AWSHandler     awsaccounts.Handler
 }
 
 // New builds and configures the Gin engine with global middleware and application routes.
@@ -109,5 +111,15 @@ func registerRoutes(r *gin.Engine, deps Dependencies) {
 		// Register your application domain routes below, using either:
 		//   deps.AuthMiddleware.RequirePermission("resource#action")  // Keycloak UMA decision
 		//   deps.AuthMiddleware.RequireRole("ADMIN")                  // Realm role check
+		if deps.AWSHandler != nil {
+			aws := protected.Group("/aws")
+			{
+				aws.GET("/onboarding", deps.AuthMiddleware.RequirePermission("aws_account#manage"), deps.AWSHandler.GetOnboarding)
+				aws.GET("/accounts", deps.AuthMiddleware.RequirePermission("aws_account#read"), deps.AWSHandler.ListAccounts)
+				aws.POST("/connections", deps.AuthMiddleware.RequirePermission("aws_account#manage"), deps.AWSHandler.CreateConnection)
+				aws.POST("/checks", deps.AuthMiddleware.RequirePermission("aws_account#manage"), deps.AWSHandler.Recheck)
+				aws.DELETE("/connections/:id", deps.AuthMiddleware.RequirePermission("aws_account#manage"), deps.AWSHandler.DeleteConnection)
+			}
+		}
 	}
 }

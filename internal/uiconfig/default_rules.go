@@ -6,6 +6,12 @@ func (r *registry) registerDefaultRules() {
 	NewGroup("sidebar").
 		WithComponent("nav_home", Always(true)).
 		WithComponent("nav_users", RequireRole("ADMIN")).
+		WithComponent("nav_aws_accounts", RequirePermission("aws_account#read")).
+		Register(r)
+
+	NewGroup("aws").
+		WithComponent("view_accounts", RequirePermission("aws_account#read")).
+		WithComponent("manage_accounts", RequirePermission("aws_account#manage")).
 		Register(r)
 
 	NewGroup("user").

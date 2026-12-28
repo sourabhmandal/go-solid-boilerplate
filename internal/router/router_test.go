@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"go-backend-template/internal/awsaccounts"
 	"go-backend-template/internal/config"
 	"go-backend-template/internal/core"
 	"go-backend-template/internal/repository"
@@ -419,4 +420,84 @@ func TestMultiRealmEndToEndOriginResolutionAndServiceAccounts(t *testing.T) {
 	if postCbValidW.Code != http.StatusOK {
 		t.Fatalf("expected 200 on matching-origin POST /api/auth/callback with shadowing cookie, got %d: %s", postCbValidW.Code, postCbValidW.Body.String())
 	}
+}
+
+type stubAWSHandler struct{}
+
+func (stubAWSHandler) GetOnboarding(c *gin.Context)    { c.Status(http.StatusOK) }
+func (stubAWSHandler) ListAccounts(c *gin.Context)     { c.Status(http.StatusOK) }
+func (stubAWSHandler) CreateConnection(c *gin.Context) { c.Status(http.StatusCreated) }
+func (stubAWSHandler) Recheck(c *gin.Context)          { c.Status(http.StatusAccepted) }
+func (stubAWSHandler) DeleteConnection(c *gin.Context) { c.Status(http.StatusNoContent) }
+
+type permAuth struct {
+	principal security.Principal
+}
+
+func (a permAuth) Authenticate(_ context.Context, _ string) (security.Principal, error) {
+	return a.principal, nil
+}
+
+func (a permAuth) Authorize(_ context.Context, _ string, permission string) (bool, error) {
+	return a.principal.HasPermission(permission), nil
+}
+
+func (a permAuth) HasPermission(_ context.Context, p security.Principal, permission string) (bool, error) {
+	return p.HasPermission(permission), nil
+}
+
+func (a permAuth) HasRole(_ context.Context, p security.Principal, role string) (bool, error) {
+	return p.HasRole(role), nil
+}
+
+func TestRouterWiring_AWSRoutesRequirePermission(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cfg := &config.Config{
+		Environment:     "local",
+		FrontendBaseURL: "http://localhost:3000",
+		BackendBaseURL:  "http://localhost:8000",
+		KeycloakBaseURL: "https://auth.example.com",
+		OtelSDKDisabled: true,
+	}
+
+	makeEngine := func(p security.Principal) *gin.Engine {
+		auth := permAuth{principal: p}
+		kcProvider := keycloak.NewProvider(cfg)
+		return New(Dependencies{
+			Config:         cfg,
+			AuthMiddleware: security.NewMiddleware(auth, auth),
+			AuthHandler:    keycloak.NewHandler(cfg, kcProvider),
+			ConfigHandler:  uiconfig.NewHandler(uiconfig.NewRegistry()),
+			HealthHandler:  core.NewHealthHandler("0.1.0", stubDB{status: "up"}),
+			AWSHandler:     awsaccounts.Handler(stubAWSHandler{}),
+		})
+	}
+
+	t.Run("lacking permissions returns 403", func(t *testing.T) {
+		engine := makeEngine(security.Principal{UserID: "u1", Realm: "acme", Role: "USER"})
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/aws/accounts", nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		engine.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403, got %d", w.Code)
+		}
+	})
+
+	t.Run("with aws_account#read returns 200", func(t *testing.T) {
+		engine := makeEngine(security.Principal{
+			UserID:      "u1",
+			Realm:       "acme",
+			Role:        "USER",
+			Permissions: []string{"aws_account#read"},
+		})
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/aws/accounts", nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		engine.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", w.Code)
+		}
+	})
 }

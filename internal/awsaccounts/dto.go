@@ -55,3 +55,8 @@ type AccountsResponseDTO struct {
 	Connections []ConnectionDTO `json:"connections"`
 	Accounts    []AccountDTO    `json:"accounts"`
 }
+
+// RecheckAcceptedDTO is the response payload when a recheck is accepted for background execution.
+type RecheckAcceptedDTO struct {
+	Status string `json:"status"`
+}

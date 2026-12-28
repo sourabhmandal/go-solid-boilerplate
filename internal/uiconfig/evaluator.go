@@ -26,6 +26,20 @@ func RequireRole(allowedRoles ...string) Evaluator {
 	}
 }
 
+// RequirePermission returns an Evaluator checking if the principal has the given permission.
+// Note: DEVELOPER is automatically granted access, and GUEST or unauthenticated principals are denied.
+func RequirePermission(permission string) Evaluator {
+	return func(_ context.Context, principal security.Principal) bool {
+		if !principal.IsAuthenticated() || strings.EqualFold(principal.Role, "GUEST") {
+			return false
+		}
+		if principal.HasRole("DEVELOPER") {
+			return true
+		}
+		return principal.HasPermission(permission)
+	}
+}
+
 // Always returns a static boolean evaluator.
 func Always(value bool) Evaluator {
 	return func(_ context.Context, _ security.Principal) bool {
