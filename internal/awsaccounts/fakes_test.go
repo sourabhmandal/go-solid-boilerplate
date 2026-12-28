@@ -80,6 +80,34 @@ func (s *fakeStore) IsAWSAccountIDTaken(_ context.Context, arg *repository.IsAWS
 	return &taken, nil
 }
 
+func (s *fakeStore) CreateSingleConnection(ctx context.Context, realm string, rootAccountID string) (*repository.AwsConnection, error) {
+	s.mu.Lock()
+	for _, a := range s.accounts {
+		if a.Realm == realm && a.AccountID == rootAccountID {
+			s.mu.Unlock()
+			return nil, ErrAccountTaken
+		}
+	}
+	s.mu.Unlock()
+
+	conn, err := s.CreateAWSConnection(ctx, &repository.CreateAWSConnectionParams{
+		Realm:         realm,
+		Kind:          "single",
+		RootAccountID: rootAccountID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.UpsertAWSAccount(ctx, &repository.UpsertAWSAccountParams{
+		Realm:        realm,
+		ConnectionID: conn.ID,
+		AccountID:    rootAccountID,
+	}); err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
 func (s *fakeStore) CreateAWSConnection(_ context.Context, arg *repository.CreateAWSConnectionParams) (*repository.AwsConnection, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -238,13 +266,13 @@ func (s *fakeStore) SyncOrgAccounts(_ context.Context, realm string, connectionI
 	return nil
 }
 
-func (s *fakeStore) ClaimAWSConnections(_ context.Context, arg *repository.ClaimAWSConnectionsParams) ([]uuid.UUID, error) {
+func (s *fakeStore) ClaimAWSConnections(_ context.Context, arg *repository.ClaimAWSConnectionsParams) ([]*repository.ClaimAWSConnectionsRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.claimedCalls++
 	now := time.Now().UTC()
 	staleCutoff := now.Add(-15 * time.Minute)
-	var claimed []uuid.UUID
+	var claimed []*repository.ClaimAWSConnectionsRow
 	for _, id := range arg.ConnectionIds {
 		c, ok := s.connections[id]
 		if !ok || c.Realm != arg.Realm {
@@ -252,19 +280,24 @@ func (s *fakeStore) ClaimAWSConnections(_ context.Context, arg *repository.Claim
 		}
 		if !c.CheckStartedAt.Valid || c.CheckStartedAt.Time.Before(staleCutoff) {
 			c.CheckStartedAt = pgtype.Timestamptz{Time: now, Valid: true}
-			claimed = append(claimed, id)
+			claimed = append(claimed, &repository.ClaimAWSConnectionsRow{
+				ID:             id,
+				CheckStartedAt: c.CheckStartedAt,
+			})
 		}
 	}
 	return claimed, nil
 }
 
-func (s *fakeStore) ReleaseAWSConnection(_ context.Context, id uuid.UUID) error {
+func (s *fakeStore) ReleaseAWSConnection(_ context.Context, id uuid.UUID, checkStartedAt pgtype.Timestamptz) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.releasedCalls = append(s.releasedCalls, id)
 	if c, ok := s.connections[id]; ok {
-		c.CheckStartedAt = pgtype.Timestamptz{}
-		c.UpdatedAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
+		if c.CheckStartedAt.Valid == checkStartedAt.Valid && (!c.CheckStartedAt.Valid || c.CheckStartedAt.Time.Equal(checkStartedAt.Time)) {
+			c.CheckStartedAt = pgtype.Timestamptz{}
+			c.UpdatedAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
+		}
 	}
 	return nil
 }

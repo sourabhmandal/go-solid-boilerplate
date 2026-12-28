@@ -269,8 +269,8 @@ func TestRecheck_AllConnections(t *testing.T) {
 	if appErr != nil {
 		t.Fatalf("unexpected error: %v", appErr)
 	}
-	_ = store.ReleaseAWSConnection(context.Background(), conn1.ID)
-	_ = store.ReleaseAWSConnection(context.Background(), conn2.ID)
+	_ = store.ReleaseAWSConnection(context.Background(), conn1.ID, store.connections[conn1.ID].CheckStartedAt)
+	_ = store.ReleaseAWSConnection(context.Background(), conn2.ID, store.connections[conn2.ID].CheckStartedAt)
 	runner.calls = nil
 
 	if err := svc.Recheck(context.Background(), "acme", RecheckRequestDTO{}); err != nil {
@@ -419,7 +419,7 @@ func TestRecheck_SingleAccountForwarded(t *testing.T) {
 	if appErr != nil {
 		t.Fatalf("unexpected error: %v", appErr)
 	}
-	_ = store.ReleaseAWSConnection(context.Background(), conn.ID)
+	_ = store.ReleaseAWSConnection(context.Background(), conn.ID, store.connections[conn.ID].CheckStartedAt)
 	runner.calls = nil
 
 	if err := svc.Recheck(context.Background(), "acme", RecheckRequestDTO{AccountID: "1234-5678-9012"}); err != nil {

@@ -53,6 +53,7 @@ export const awsConnectionSchema = z.object({
   kind: awsConnectionKindSchema,
   rootAccountId: z.string(),
   checking: z.boolean(),
+  role: probeResultSchema.optional(),
   costServices: z.array(permissionResultSchema),
   createdAt: z.string(),
 });

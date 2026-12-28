@@ -26,15 +26,33 @@ func RequireRole(allowedRoles ...string) Evaluator {
 	}
 }
 
+type authorizerContextKey struct{}
+
+func withAuthorizer(ctx context.Context, a security.Authorizer) context.Context {
+	return context.WithValue(ctx, authorizerContextKey{}, a)
+}
+
+func authorizerFromContext(ctx context.Context) security.Authorizer {
+	if ctx == nil {
+		return nil
+	}
+	a, _ := ctx.Value(authorizerContextKey{}).(security.Authorizer)
+	return a
+}
+
 // RequirePermission returns an Evaluator checking if the principal has the given permission.
 // Note: DEVELOPER is automatically granted access, and GUEST or unauthenticated principals are denied.
 func RequirePermission(permission string) Evaluator {
-	return func(_ context.Context, principal security.Principal) bool {
+	return func(ctx context.Context, principal security.Principal) bool {
 		if !principal.IsAuthenticated() || strings.EqualFold(principal.Role, "GUEST") {
 			return false
 		}
 		if principal.HasRole("DEVELOPER") {
 			return true
+		}
+		if auth := authorizerFromContext(ctx); auth != nil {
+			ok, err := auth.HasPermission(ctx, principal, permission)
+			return err == nil && ok
 		}
 		return principal.HasPermission(permission)
 	}

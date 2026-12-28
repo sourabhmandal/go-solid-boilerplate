@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const claimAWSConnections = `-- name: ClaimAWSConnections :many
@@ -21,7 +22,7 @@ WHERE ac.realm = $1
       ac.check_started_at IS NULL
       OR ac.check_started_at < now() - INTERVAL '15 minutes'
   )
-RETURNING ac.id
+RETURNING ac.id, ac.check_started_at
 `
 
 type ClaimAWSConnectionsParams struct {
@@ -29,19 +30,24 @@ type ClaimAWSConnectionsParams struct {
 	ConnectionIds []uuid.UUID `db:"connection_ids" json:"connection_ids"`
 }
 
-func (q *Queries) ClaimAWSConnections(ctx context.Context, arg *ClaimAWSConnectionsParams) ([]uuid.UUID, error) {
+type ClaimAWSConnectionsRow struct {
+	ID             uuid.UUID          `db:"id" json:"id"`
+	CheckStartedAt pgtype.Timestamptz `db:"check_started_at" json:"check_started_at"`
+}
+
+func (q *Queries) ClaimAWSConnections(ctx context.Context, arg *ClaimAWSConnectionsParams) ([]*ClaimAWSConnectionsRow, error) {
 	rows, err := q.db.Query(ctx, claimAWSConnections, arg.Realm, arg.ConnectionIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []uuid.UUID
+	var items []*ClaimAWSConnectionsRow
 	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ClaimAWSConnectionsRow
+		if err := rows.Scan(&i.ID, &i.CheckStartedAt); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, &i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -446,10 +452,16 @@ UPDATE aws_connections AS ac
 SET check_started_at = NULL,
     updated_at = now()
 WHERE ac.id = $1
+  AND ac.check_started_at = $2
 `
 
-func (q *Queries) ReleaseAWSConnection(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, releaseAWSConnection, id)
+type ReleaseAWSConnectionParams struct {
+	ID             uuid.UUID          `db:"id" json:"id"`
+	CheckStartedAt pgtype.Timestamptz `db:"check_started_at" json:"check_started_at"`
+}
+
+func (q *Queries) ReleaseAWSConnection(ctx context.Context, arg *ReleaseAWSConnectionParams) error {
+	_, err := q.db.Exec(ctx, releaseAWSConnection, arg.ID, arg.CheckStartedAt)
 	return err
 }
 

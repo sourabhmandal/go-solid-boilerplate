@@ -11,7 +11,7 @@ import (
 )
 
 type Querier interface {
-	ClaimAWSConnections(ctx context.Context, arg *ClaimAWSConnectionsParams) ([]uuid.UUID, error)
+	ClaimAWSConnections(ctx context.Context, arg *ClaimAWSConnectionsParams) ([]*ClaimAWSConnectionsRow, error)
 	CreateAWSConnection(ctx context.Context, arg *CreateAWSConnectionParams) (*AwsConnection, error)
 	DeleteAWSAccountsNotListed(ctx context.Context, arg *DeleteAWSAccountsNotListedParams) error
 	DeleteAWSConnection(ctx context.Context, arg *DeleteAWSConnectionParams) (uuid.UUID, error)
@@ -25,7 +25,7 @@ type Querier interface {
 	ListAWSConnections(ctx context.Context, realm string) ([]*AwsConnection, error)
 	ListActiveRealmOrigins(ctx context.Context) ([]*ListActiveRealmOriginsRow, error)
 	MarkAWSAccountsChecking(ctx context.Context, arg *MarkAWSAccountsCheckingParams) error
-	ReleaseAWSConnection(ctx context.Context, id uuid.UUID) error
+	ReleaseAWSConnection(ctx context.Context, arg *ReleaseAWSConnectionParams) error
 	SaveAWSAccountResult(ctx context.Context, arg *SaveAWSAccountResultParams) error
 	SaveAWSConnectionCoverage(ctx context.Context, arg *SaveAWSConnectionCoverageParams) error
 	UpsertAWSAccount(ctx context.Context, arg *UpsertAWSAccountParams) error

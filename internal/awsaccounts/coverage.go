@@ -65,6 +65,7 @@ type AccountCoverage struct {
 
 // ConnectionCoverage stores connection-level cost service checks and check timestamp.
 type ConnectionCoverage struct {
+	Role         *ProbeResult       `json:"role,omitempty"`
 	CostServices []PermissionResult `json:"cost_services"`
 	CheckedAt    time.Time          `json:"checked_at"`
 }

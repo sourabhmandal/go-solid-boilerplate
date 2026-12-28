@@ -33,6 +33,7 @@ type ConnectionDTO struct {
 	Kind          string             `json:"kind"`
 	RootAccountID string             `json:"root_account_id"`
 	Checking      bool               `json:"checking"`
+	Role          *ProbeResult       `json:"role,omitempty"`
 	CostServices  []PermissionResult `json:"cost_services"`
 	CreatedAt     time.Time          `json:"created_at"`
 }

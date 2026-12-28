@@ -13,6 +13,7 @@ import { isAnyChecking } from "@/lib/aws-accounts";
 import { useUIConfig } from "@/hooks/use-ui-config";
 import { ConfigGuard } from "@/components/config-guard";
 import { CostServicesStrip } from "@/components/aws/cost-services-strip";
+import { fixHint } from "@/lib/aws-accounts";
 import { CoverageTable } from "@/components/aws/coverage-table";
 import { Button } from "@/components/ui/button";
 import {
@@ -151,6 +152,22 @@ function AwsAccountsContent() {
                     </Popover>
                   )}
                 </div>
+
+                {conn.role && conn.role.status !== "ok" && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200"
+                  >
+                    {conn.role.message && (
+                      <p className="font-medium">{conn.role.message}</p>
+                    )}
+                    {fixHint(conn.role.status) && (
+                      <p className="mt-1 text-xs opacity-90">
+                        {fixHint(conn.role.status)}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <CoverageTable
                   accounts={connAccounts}

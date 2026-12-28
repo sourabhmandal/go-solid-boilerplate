@@ -133,7 +133,7 @@ func main() {
 	authHandler := keycloak.NewHandler(cfg, keycloakProvider)
 	authMiddleware := security.NewMiddleware(keycloakProvider, keycloakProvider)
 
-	configRegistry := uiconfig.NewRegistry()
+	configRegistry := uiconfig.NewRegistry(uiconfig.WithAuthorizer(keycloakProvider))
 	configHandler := uiconfig.NewHandler(configRegistry)
 	healthHandler := core.NewHealthHandler(cfg.AppVersion, dbInst)
 

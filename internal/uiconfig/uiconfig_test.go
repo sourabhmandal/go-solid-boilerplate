@@ -3,6 +3,7 @@ package uiconfig
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -109,5 +110,48 @@ func TestRequirePermission(t *testing.T) {
 	}
 	if flags["aws_manage_accounts"] {
 		t.Errorf("expected aws_manage_accounts to be false for reader: %+v", flags)
+	}
+}
+
+type stubAuthorizer struct {
+	allowed map[string]bool
+	err     error
+}
+
+func (s *stubAuthorizer) HasPermission(_ context.Context, _ security.Principal, permission string) (bool, error) {
+	if s.err != nil {
+		return false, s.err
+	}
+	return s.allowed[permission], nil
+}
+
+func (s *stubAuthorizer) HasRole(_ context.Context, _ security.Principal, _ string) (bool, error) {
+	return false, nil
+}
+
+func TestRequirePermissionWithAuthorizer(t *testing.T) {
+	principal := security.Principal{
+		UserID: "u1",
+		Role:   "USER",
+		// Permissions intentionally empty (as produced by Claims.ToPrincipal()).
+	}
+
+	grantReg := NewRegistry(WithAuthorizer(&stubAuthorizer{
+		allowed: map[string]bool{"aws_account#read": true},
+	}))
+	flags := grantReg.EvaluateAll(context.Background(), principal)
+	if !flags["aws_view_accounts"] {
+		t.Errorf("expected aws_view_accounts to be true when authorizer grants aws_account#read")
+	}
+	if flags["aws_manage_accounts"] {
+		t.Errorf("expected aws_manage_accounts to be false when authorizer denies aws_account#manage")
+	}
+
+	errReg := NewRegistry(WithAuthorizer(&stubAuthorizer{
+		err: errors.New("uma unavailable"),
+	}))
+	errFlags := errReg.EvaluateAll(context.Background(), principal)
+	if errFlags["aws_view_accounts"] {
+		t.Errorf("expected aws_view_accounts to be false when authorizer errors")
 	}
 }

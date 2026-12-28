@@ -154,13 +154,14 @@ WHERE ac.realm = $1
       ac.check_started_at IS NULL
       OR ac.check_started_at < now() - INTERVAL '15 minutes'
   )
-RETURNING ac.id;
+RETURNING ac.id, ac.check_started_at;
 
 -- name: ReleaseAWSConnection :exec
 UPDATE aws_connections AS ac
 SET check_started_at = NULL,
     updated_at = now()
-WHERE ac.id = $1;
+WHERE ac.id = $1
+  AND ac.check_started_at = $2;
 
 -- name: MarkAWSAccountsChecking :exec
 UPDATE aws_accounts AS aa

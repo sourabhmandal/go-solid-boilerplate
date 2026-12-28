@@ -163,31 +163,25 @@ func (s *Service) CreateConnection(ctx context.Context, realm string, req Create
 		return nil, core.NewConflictError("AWS account already connected")
 	}
 
-	conn, err := s.store.CreateAWSConnection(ctx, &repository.CreateAWSConnectionParams{
-		Realm:         realm,
-		Kind:          kind,
-		RootAccountID: rootAccountID,
-	})
+	var conn *repository.AwsConnection
+	if kind == "single" {
+		conn, err = s.store.CreateSingleConnection(ctx, realm, rootAccountID)
+	} else {
+		conn, err = s.store.CreateAWSConnection(ctx, &repository.CreateAWSConnectionParams{
+			Realm:         realm,
+			Kind:          kind,
+			RootAccountID: rootAccountID,
+		})
+	}
 	if err != nil {
-		if isUniqueViolation(err) {
+		if errors.Is(err, ErrAccountTaken) || isUniqueViolation(err) {
 			return nil, core.NewConflictError("AWS account already connected")
 		}
 		slog.Error("failed to create aws connection", "realm", realm, "kind", kind, "root_account_id", rootAccountID, "error", err)
 		return nil, core.NewInternalError("Failed to create AWS connection")
 	}
 
-	if kind == "single" {
-		if err := s.store.UpsertAWSAccount(ctx, &repository.UpsertAWSAccountParams{
-			Realm:        realm,
-			ConnectionID: conn.ID,
-			AccountID:    rootAccountID,
-		}); err != nil {
-			slog.Error("failed to upsert single aws account", "realm", realm, "connection_id", conn.ID, "account_id", rootAccountID, "error", err)
-			return nil, core.NewInternalError("Failed to create AWS account record")
-		}
-	}
-
-	claimedIDs, err := s.store.ClaimAWSConnections(ctx, &repository.ClaimAWSConnectionsParams{
+	claims, err := s.store.ClaimAWSConnections(ctx, &repository.ClaimAWSConnectionsParams{
 		Realm:         realm,
 		ConnectionIds: []uuid.UUID{conn.ID},
 	})
@@ -196,8 +190,9 @@ func (s *Service) CreateConnection(ctx context.Context, realm string, req Create
 		return nil, core.NewInternalError("Failed to start AWS connection check")
 	}
 
-	checking := len(claimedIDs) > 0
+	checking := len(claims) > 0
 	if checking {
+		conn.CheckStartedAt = claims[0].CheckStartedAt
 		s.launchRun(realm, ws.ExternalID, conn, "")
 	}
 
@@ -246,7 +241,13 @@ func (s *Service) Recheck(ctx context.Context, realm string, req RecheckRequestD
 		}
 	}
 
-	claimedIDs, err := s.store.ClaimAWSConnections(ctx, &repository.ClaimAWSConnectionsParams{
+	ws, err := s.store.GetAWSWorkspace(ctx, realm)
+	if err != nil {
+		slog.Error("failed to get aws workspace for recheck", "realm", realm, "error", err)
+		return core.NewInternalError("Failed to load AWS workspace")
+	}
+
+	claims, err := s.store.ClaimAWSConnections(ctx, &repository.ClaimAWSConnectionsParams{
 		Realm:         realm,
 		ConnectionIds: targetConnIDs,
 	})
@@ -254,14 +255,8 @@ func (s *Service) Recheck(ctx context.Context, realm string, req RecheckRequestD
 		slog.Error("failed to claim aws connections for recheck", "realm", realm, "error", err)
 		return core.NewInternalError("Failed to claim AWS connections")
 	}
-	if len(claimedIDs) == 0 {
+	if len(claims) == 0 {
 		return core.NewConflictError("A check is already running")
-	}
-
-	ws, err := s.store.GetAWSWorkspace(ctx, realm)
-	if err != nil {
-		slog.Error("failed to get aws workspace for recheck", "realm", realm, "error", err)
-		return core.NewInternalError("Failed to load AWS workspace")
 	}
 
 	connByID := make(map[uuid.UUID]*repository.AwsConnection, len(conns))
@@ -269,11 +264,12 @@ func (s *Service) Recheck(ctx context.Context, realm string, req RecheckRequestD
 		connByID[c.ID] = c
 	}
 
-	for _, id := range claimedIDs {
-		conn, ok := connByID[id]
+	for _, claim := range claims {
+		conn, ok := connByID[claim.ID]
 		if !ok {
 			continue
 		}
+		conn.CheckStartedAt = claim.CheckStartedAt
 		s.launchRun(realm, ws.ExternalID, conn, onlyAccountID)
 	}
 
@@ -346,12 +342,14 @@ func isUniqueViolation(err error) bool {
 
 func toConnectionDTO(c *repository.AwsConnection, checking bool) ConnectionDTO {
 	var costServices []PermissionResult
+	var role *ProbeResult
 	if len(c.Coverage) > 0 && string(c.Coverage) != "null" {
 		var cov ConnectionCoverage
 		if err := json.Unmarshal(c.Coverage, &cov); err != nil {
 			slog.Warn("failed to unmarshal connection coverage", "connection_id", c.ID, "error", err)
 		} else {
 			costServices = cov.CostServices
+			role = cov.Role
 		}
 	}
 	if costServices == nil {
@@ -363,6 +361,7 @@ func toConnectionDTO(c *repository.AwsConnection, checking bool) ConnectionDTO {
 		Kind:          c.Kind,
 		RootAccountID: c.RootAccountID,
 		Checking:      checking,
+		Role:          role,
 		CostServices:  costServices,
 		CreatedAt:     c.CreatedAt.Time,
 	}

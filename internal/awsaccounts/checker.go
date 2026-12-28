@@ -34,7 +34,7 @@ func NewChecker(store Store, assumer Assumer) *Checker {
 // RunConnection executes verification for a single or organization connection and always releases its DB claim.
 func (c *Checker) RunConnection(ctx context.Context, realm, externalID string, conn *repository.AwsConnection, onlyAccountID string) {
 	defer func() {
-		if err := c.store.ReleaseAWSConnection(context.Background(), conn.ID); err != nil {
+		if err := c.store.ReleaseAWSConnection(context.Background(), conn.ID, conn.CheckStartedAt); err != nil {
 			slog.Error("awsaccounts: release connection claim failed", "connection_id", conn.ID, "error", err)
 		}
 	}()
@@ -49,19 +49,19 @@ func (c *Checker) RunConnection(ctx context.Context, realm, externalID string, c
 		if rootAssumeErr != nil {
 			roleRes := ClassifyAssumeRoleError(rootAssumeErr)
 			c.failConnectionAccounts(ctx, conn.ID, roleRes)
-			c.saveUnknownCostServices(ctx, conn.ID)
+			c.saveUnknownCostServicesWithRole(ctx, conn.ID, &roleRes)
 			return
 		}
 
 		orgAccounts, err := rootSession.ListOrgAccounts(ctx)
 		if err != nil {
 			slog.Error("awsaccounts: list org accounts failed", "connection_id", conn.ID, "error", err)
-			c.saveUnknownCostServices(ctx, conn.ID)
+			c.saveUnknownCostServicesWithRole(ctx, conn.ID, &ProbeResult{Status: StatusError, Message: err.Error()})
 			return
 		}
 		if err := c.store.SyncOrgAccounts(ctx, realm, conn.ID, orgAccounts); err != nil {
 			slog.Error("awsaccounts: sync org accounts failed", "connection_id", conn.ID, "error", err)
-			c.saveUnknownCostServices(ctx, conn.ID)
+			c.saveUnknownCostServicesWithRole(ctx, conn.ID, &ProbeResult{Status: StatusError, Message: err.Error()})
 			return
 		}
 	} else {
@@ -126,6 +126,10 @@ func (c *Checker) failConnectionAccounts(ctx context.Context, connectionID [16]b
 }
 
 func (c *Checker) saveUnknownCostServices(ctx context.Context, connectionID [16]byte) {
+	c.saveUnknownCostServicesWithRole(ctx, connectionID, nil)
+}
+
+func (c *Checker) saveUnknownCostServicesWithRole(ctx context.Context, connectionID [16]byte, role *ProbeResult) {
 	results := make([]PermissionResult, 0, len(CostServiceChecks))
 	for _, chk := range CostServiceChecks {
 		results = append(results, PermissionResult{
@@ -134,7 +138,7 @@ func (c *Checker) saveUnknownCostServices(ctx context.Context, connectionID [16]
 			ProbeResult: ProbeResult{Status: StatusUnknown},
 		})
 	}
-	c.saveCostServices(ctx, connectionID, results)
+	c.saveCostServicesWithRole(ctx, connectionID, role, results)
 }
 
 func (c *Checker) checkAndSaveCostServices(ctx context.Context, connectionID [16]byte, rootSession AccountSession, rootAssumeErr error) {
@@ -164,7 +168,12 @@ func (c *Checker) checkAndSaveCostServices(ctx context.Context, connectionID [16
 }
 
 func (c *Checker) saveCostServices(ctx context.Context, connectionID [16]byte, results []PermissionResult) {
+	c.saveCostServicesWithRole(ctx, connectionID, nil, results)
+}
+
+func (c *Checker) saveCostServicesWithRole(ctx context.Context, connectionID [16]byte, role *ProbeResult, results []PermissionResult) {
 	cov := ConnectionCoverage{
+		Role:         role,
 		CostServices: results,
 		CheckedAt:    time.Now().UTC(),
 	}
