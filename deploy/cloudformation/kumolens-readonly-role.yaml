@@ -1,0 +1,57 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Creates the read-only KumoLensReadOnly IAM role for Kumolens cross-account access.
+
+Parameters:
+  ExternalId:
+    Type: String
+    MinLength: 32
+    NoEcho: false
+    Description: Workspace-specific ExternalId provided by Kumolens.
+
+Resources:
+  KumoLensReadOnlyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: KumoLensReadOnly
+      Description: Read-only cross-account role assumed by Kumolens.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: "__KUMOLENS_SCANNER_PRINCIPAL_ARN__"
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/job-function/ViewOnlyAccess
+      Policies:
+        - PolicyName: KumoLensReadOnlyExtras
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - cloudwatch:GetMetricData
+                  - cloudwatch:GetMetricStatistics
+                  - cloudwatch:ListMetrics
+                  - ce:Get*
+                  - ce:Describe*
+                  - ce:List*
+                  - compute-optimizer:Get*
+                  - compute-optimizer:Describe*
+                  - cost-optimization-hub:Get*
+                  - cost-optimization-hub:List*
+                  - cloudtrail:LookupEvents
+                  - organizations:List*
+                  - organizations:Describe*
+                  - ec2:DescribeRegions
+                  - logs:DescribeLogGroups
+                Resource: "*"
+
+Outputs:
+  RoleArn:
+    Description: ARN of the KumoLensReadOnly IAM role.
+    Value: !GetAtt KumoLensReadOnlyRole.Arn

@@ -3,7 +3,7 @@
 APP_NAME := app
 MAIN_PKG := ./cmd/main.go
 
-.PHONY: all build run test vet sqlc migrate-local migrate-dev migrate-prod sync-service-accounts docker-run docker-down watch clean
+.PHONY: all build run test vet sqlc migrate-local migrate-dev migrate-prod sync-service-accounts docker-run docker-down watch clean cfn-render
 
 all: build
 
@@ -63,3 +63,10 @@ watch:
 clean:
 	@echo "Cleaning up..."
 	@rm -rf bin tmp main build-errors.log
+
+cfn-render:
+	@if [ -z "$(ARN)" ] || [ -z "$(OUT)" ]; then \
+		echo "Error: ARN and OUT are required. Usage: make cfn-render ARN=<arn> OUT=<file>" >&2; \
+		exit 1; \
+	fi
+	@sed "s#__KUMOLENS_SCANNER_PRINCIPAL_ARN__#$(ARN)#g" deploy/cloudformation/kumolens-readonly-role.yaml > "$(OUT)"
