@@ -26,6 +26,7 @@ Inherits general engineering principles from root `AGENTS.md`.
 - Place public pages outside `src/app/(protected)/` and add them to `PUBLIC_PAGE_ROUTES` in `src/routes.ts`.
 - **Never modify shadcn/ui components (`src/components/ui/`):** Treat all files inside `src/components/ui/` as read-only primitives installed by the shadcn CLI; always customize via their public extendable props (`className`, `variant`, `size`, `asChild`, slot props, composition) or wrapper components outside `src/components/ui/`.
 - Use Tailwind theme tokens in `src/styles/global.css`; avoid unnecessary custom CSS overrides.
+- **ui-sdk:** Before using `ui-sdk`, follow the `ui-sdk` skill if it's installed, and read `node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` next to it.
 
 ## Code Quality & Pre-PR Checklist
 - [ ] No `console.log` statements in production paths
